@@ -3,7 +3,7 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
-## 0.9.0 (not released yet): first public beta
+## 0.9.0 (2026-12-27): first public beta
 
 Before this, The Vault was built and run privately on one home server from December 2026:
 profiles and sign-in, the console catalog and timeline, every game from the No-Intro and Redump
