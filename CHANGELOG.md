@@ -3,6 +3,12 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
+## Unreleased
+
+- A version tag now makes the GitHub release too, with that version's notes from this file. A tag
+  with a hyphen (`v1.0.0-rc1`) is a pre-release and doesn't move the `:latest` image; any other
+  tag is a full release, marked Latest.
+
 ## 0.9.0 (2026-12-27): first public beta
 
 Before this, The Vault was built and run privately on one home server from December 2026:

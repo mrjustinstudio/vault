@@ -55,6 +55,17 @@ npm run build
 - Add tests for what you change, and for any security change always.
 - Add a line to `CHANGELOG.md` under the next version.
 
+## Releases
+
+1. Set the same version in `backend/pyproject.toml` and `frontend/package.json`.
+2. Rename `## Unreleased` in `CHANGELOG.md` to `## <version> (<date>)`.
+3. Tag the commit on `main` as `v<version>` and push the tag.
+
+The release workflow checks the tag matches both versions, runs every test, publishes the image
+for amd64 and arm64, and makes the GitHub release with that section's notes. A tag with a hyphen
+(`v1.0.0-rc1`) is a pre-release: marked pre-release on GitHub, and `:latest` stays on the last full
+release. Any other tag is a full release, marked Latest, and its image becomes `:latest`.
+
 ## Style
 
 - Words people read in the app are short and plain, in everyday English.

@@ -55,6 +55,22 @@ def test_the_shipped_compose_file_trusts_no_proxy_and_only_pulls():
     assert not any(line.strip().startswith("build:") for line in lines)
 
 
+def test_a_release_tag_makes_the_release_and_only_a_full_one_moves_latest():
+    release = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(
+        encoding="utf-8"
+    )
+    # A hyphen in the tag (v1.0.0-rc1) makes a pre-release.
+    assert 'case "$version" in *-*) final=false ;; *) final=true ;; esac' in release
+    # :latest is added only inside the full-release branch.
+    latest = [line.strip() for line in release.splitlines() if ':latest"' in line]
+    assert latest == ['if [ "${FINAL}" = "true" ]; then tags+=(--tag "${IMAGE}:latest"); fi']
+    # The workflow makes the GitHub release itself, marked to match.
+    assert "github-release:" in release and "needs: [check, manifest]" in release
+    assert "flags=(--latest --prerelease=false)" in release
+    assert "flags=(--prerelease --latest=false)" in release
+    assert "--notes-file notes.md" in release and "CHANGELOG.md" in release
+
+
 @pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/redoc"])
 def test_api_description_needs_sign_in(client, path):
     r = client.get(path, follow_redirects=False)

@@ -47,8 +47,8 @@ The Vault comes with no game data. Your server reads each source itself (see
 6. On Settings > Connections, add the contact Wikimedia asks for, and your IGDB (Twitch) keys if
    you want game details. Then press Load now on Settings > Game data.
 
-The image is `ghcr.io/mrjustinstudio/vault` (`:latest`, or a version such as `:0.9.0`) for amd64
-and arm64. Guides for Synology, Unraid and each setting are on the
+The image is `ghcr.io/mrjustinstudio/vault` (`:latest` for the newest full release, or a version
+such as `:v0.9.0`) for amd64 and arm64. Guides for Synology, Unraid and each setting are on the
 [wiki](https://wiki.mrjustin.studio/vault).
 
 ## Configuration
