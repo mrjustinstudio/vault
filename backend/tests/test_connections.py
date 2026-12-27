@@ -1,0 +1,161 @@
+import json
+import logging
+
+import httpx
+import pytest
+
+from thevault import connections
+from thevault.config import settings
+from thevault.services import library, requesting
+from thevault.sources import http as net
+
+from .conftest import client_for, make_user, sign_in
+from .test_library import KEY as ARC_KEY
+from .test_library import URL as ARC_URL
+from .test_library import FakeArcadarr
+from .test_requests import KEY as REQ_KEY
+from .test_requests import URL as REQ_URL
+from .test_requests import FakeRequestarr
+
+
+@pytest.fixture
+def apps(monkeypatch):
+    """Arcadarr and Requestarr on the home network, neither set up yet."""
+    arc, req = FakeArcadarr(), FakeRequestarr()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "arcadarr.test":
+            return arc.handle(request)
+        if request.url.host == "requestarr.test":
+            return req.handle(request)
+        raise AssertionError(f"unexpected host {request.url.host}")
+
+    monkeypatch.setattr(net, "TRANSPORT", httpx.MockTransport(handle))
+    for name in ("arcadarr_url", "arcadarr_api_key", "requestarr_url", "requestarr_api_key"):
+        monkeypatch.setattr(settings, name, None)
+    return arc, req
+
+
+NOT_SET = {"url": None, "url_from": None, "key_set": False, "key_from": None, "ready": False}
+
+
+def test_only_admins(app, admin_client, apps):
+    make_user(admin_client, "kid", must_change_password=False)
+    kid = sign_in(app, "kid", "first password 1")
+    assert kid.get("/api/connections").status_code == 403
+    assert kid.put("/api/connections/arcadarr", json={"url": ARC_URL, "api_key": ARC_KEY}).status_code == 403
+    with client_for(app) as nobody:
+        assert nobody.get("/api/connections").status_code == 401
+    assert admin_client.get("/api/connections").json()["arcadarr"] == NOT_SET
+
+
+def test_paste_the_arcadarr_key(admin_client, apps, caplog):
+    arc, _ = apps
+    caplog.set_level(logging.DEBUG)
+    r = admin_client.put("/api/connections/arcadarr", json={"url": ARC_URL + "/", "api_key": "wrong-key-123"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == f"{library.KEY_REFUSED} Nothing was saved."
+    assert library.configured() is False
+
+    r = admin_client.put("/api/connections/arcadarr", json={"url": ARC_URL, "api_key": f"  {ARC_KEY} "})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["detail"] == "Arcadarr answered and took the key. It has 4 systems. Saved."
+    assert body["arcadarr"] == {
+        "url": ARC_URL,
+        "url_from": "page",
+        "key_set": True,
+        "key_from": "page",
+        "ready": True,
+    }
+    assert body["requestarr"] == NOT_SET
+    # The key never goes back to a browser, or into the logs.
+    assert ARC_KEY not in json.dumps(body)
+    assert ARC_KEY not in admin_client.get("/api/connections").text
+    assert ARC_KEY not in caplog.text
+    # The library reading now uses it.
+    assert library.configured() is True
+    assert admin_client.post("/api/data/library/refresh").status_code == 202
+    assert arc.calls["/api/platforms"] >= 2
+    assert arc.keys == {"wrong-key-123", ARC_KEY}
+
+    # A new address alone keeps the saved key, and is checked too.
+    arc.down = True
+    r = admin_client.put("/api/connections/arcadarr", json={"url": "http://arcadarr.test:6503"})
+    assert r.status_code == 400 and r.json()["detail"].endswith("Nothing was saved.")
+    assert connections.get("arcadarr").url == ARC_URL
+
+
+def test_the_page_wins_over_the_environment(admin_client, apps, monkeypatch):
+    monkeypatch.setattr(settings, "arcadarr_url", "http://arcadarr.test:9999/")
+    monkeypatch.setattr(settings, "arcadarr_api_key", "from-the-environment")
+    assert admin_client.get("/api/connections").json()["arcadarr"] == {
+        "url": "http://arcadarr.test:9999",
+        "url_from": "env",
+        "key_set": True,
+        "key_from": "env",
+        "ready": True,
+    }
+    admin_client.put("/api/connections/arcadarr", json={"url": ARC_URL, "api_key": ARC_KEY})
+    assert connections.get("arcadarr") == connections.Conn(ARC_URL, ARC_KEY, "page", "page")
+    # Forgetting it falls back to the environment.
+    body = admin_client.delete("/api/connections/arcadarr").json()
+    assert body["arcadarr"]["url_from"] == "env" and body["arcadarr"]["key_from"] == "env"
+
+
+def test_paste_the_requestarr_key(app, admin_client, apps):
+    _, req = apps
+    r = admin_client.put("/api/connections/requestarr", json={"url": REQ_URL, "api_key": REQ_KEY})
+    assert r.status_code == 200, r.text
+    assert r.json()["detail"] == (
+        "Requestarr 0.9.0 answered and took the key. "
+        "You aren't linked to a Requestarr profile yet; link yourself on Profiles. Saved."
+    )
+    assert requesting.configured() is True
+    assert admin_client.post("/api/data/requestarr/check").json()["ok"] is True
+    assert REQ_KEY not in admin_client.get("/api/connections").text
+    body = admin_client.delete("/api/connections/requestarr").json()
+    assert body["requestarr"] == NOT_SET
+    assert requesting.configured() is False
+
+
+def test_requestarr_without_its_service_api(admin_client, apps):
+    _, req = apps
+    req.handle = lambda request: httpx.Response(404, json={"detail": "Not Found"})
+    r = admin_client.put("/api/connections/requestarr", json={"url": REQ_URL, "api_key": REQ_KEY})
+    assert r.status_code == 400
+    assert "no service API" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("body", "detail"),
+    [
+        ({"api_key": ARC_KEY}, "Give Arcadarr's address and its key."),
+        ({"url": "arcadarr.test:6502", "api_key": ARC_KEY}, "The address should look like"),
+        ({"url": ARC_URL, "api_key": "has a space"}, "That doesn't look like a key"),
+        ({"url": ARC_URL + "/?x=1", "api_key": ARC_KEY}, "The address should look like"),
+    ],
+)
+def test_what_it_turns_down(admin_client, apps, body, detail):
+    r = admin_client.put("/api/connections/arcadarr", json=body)
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith(detail)
+    assert sum(apps[0].calls.values()) == 0
+
+
+def test_the_wikimedia_contact(admin_client, apps, monkeypatch):
+    monkeypatch.setattr(settings, "contact", None)
+    assert admin_client.get("/api/connections").json()["contact"] == {"value": None, "from": None}
+    assert admin_client.get("/api/data/status").json()["contact_set"] is False
+    r = admin_client.put("/api/connections/contact", json={"contact": "not an address"})
+    assert r.status_code == 422
+    r = admin_client.put("/api/connections/contact", json={"contact": "  vault-owner@example.invalid "})
+    assert r.json()["contact"] == {"value": "vault-owner@example.invalid", "from": "page"}
+    assert "(vault-owner@example.invalid; " in net.user_agent()
+    assert admin_client.get("/api/data/status").json()["contact_set"] is True
+    # Clearing it falls back to THEVAULT_CONTACT.
+    monkeypatch.setattr(settings, "contact", "env-owner@example.invalid")
+    assert admin_client.put("/api/connections/contact", json={"contact": ""}).json()["contact"] == {
+        "value": "env-owner@example.invalid",
+        "from": "env",
+    }

@@ -1,0 +1,36 @@
+services:
+  vault:
+    image: ghcr.io/mrjustinstudio/vault:latest
+    container_name: vault
+    ports:
+      - "6809:6809"
+    environment:
+      # The user and group The Vault runs as. It gives ./data to them when it starts.
+      # Run `id` on the host to see yours (Synology users are often 1026 and 100).
+      - PUID=1000
+      - PGID=1000
+      # Only behind a reverse proxy: the one address it connects from, as The Vault sees
+      # it, so sign-in sees each visitor's real address and HTTPS. For a proxy on the
+      # host that's the Docker network's gateway (`docker network inspect` shows it).
+      # Never a whole range: anything in it could then claim any address.
+      # - THEVAULT_TRUSTED_PROXIES=172.18.0.1
+      # The No-Intro and Redump lists, read only (mounted below).
+      - THEVAULT_LISTS_DIR=/lists
+      # Optional. Arcadarr ("games on the server", read every hour, never changed) and
+      # Requestarr ("I want this"). Their addresses and keys, and the contact Wikimedia
+      # asks for, are easiest to set on The Vault's Settings > Connections page.
+      # THEVAULT_ARCADARR_API_KEY, THEVAULT_REQUESTARR_API_KEY and THEVAULT_CONTACT work
+      # here too, but keep keys out of git.
+      # - THEVAULT_ARCADARR_URL=http://192.168.1.10:6502
+      # - THEVAULT_REQUESTARR_URL=http://192.168.1.10:7979
+      # Optional. This site's own address, for links in requests.
+      # - THEVAULT_PUBLIC_URL=https://vault.example.com
+      - TZ=Etc/UTC  # your time zone, such as Europe/London
+    volumes:
+      - ./data:/data
+      # The same list folder Arcadarr reads (its data/dats folder); The Vault
+      # never writes to it. Any layout works: every .dat or .xml below it is read.
+      - ./lists:/lists:ro
+    restart: unless-stopped
+# Your own values (addresses, time zone, list folder) can go in a docker-compose.override.yml
+# next to this file. Docker Compose reads it automatically, and git ignores it.

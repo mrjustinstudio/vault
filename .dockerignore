@@ -1,0 +1,22 @@
+# Keep the build context to what the Dockerfile copies. A build from a
+# working copy must not carry the host's node_modules (Windows binaries
+# break the Alpine build), old web builds, caches, data or owner-only files.
+.git
+.github
+.venv
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+backend/thevault/static
+frontend/dist
+data
+backend/data
+docs
+**/.env
+LOCAL-NOTES.md
+docker-compose.override.yml
+compose.override.yaml

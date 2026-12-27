@@ -1,0 +1,181 @@
+@import 'tailwindcss';
+
+/* Tailwind's colours come from the theme variables below, so the dark and
+ * light themes share every class: `bg-panel`, `text-muted`, `bg-copper`
+ * and so on. `inline` keeps the var() inside each class, so switching the
+ * theme on <html> repaints everything. Fonts are Tailwind's own, the
+ * device's system fonts, as in Bindarr and Requestarr: nothing is fetched
+ * from outside. */
+@theme inline {
+  --color-base: rgb(var(--base));
+  --color-panel: rgb(var(--panel));
+  --color-raised: rgb(var(--raised));
+  --color-line: rgb(var(--line));
+  --color-ink: rgb(var(--ink));
+  --color-muted: rgb(var(--muted));
+  --color-copper: rgb(var(--copper));
+  --color-copper-hi: rgb(var(--copper-hi));
+  --color-oncopper: rgb(var(--on-copper));
+  --color-teal: rgb(var(--teal));
+  --color-danger: rgb(var(--danger));
+  --color-ok: rgb(var(--ok));
+}
+
+/* Tailwind 4 gives buttons the arrow cursor; keep the pointing hand. */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* The Vault's look: an archive vault. Graphite and steel, a copper accent,
+ * teal for scores. Each value is "R G B". */
+@layer base {
+  :root {
+    color-scheme: dark;
+    --base: 17 19 22;
+    --panel: 26 30 35;
+    --raised: 36 41 48;
+    --line: 50 56 64;
+    --ink: 231 228 222;
+    --muted: 150 157 165;
+    --copper: 208 129 74;
+    --copper-hi: 225 150 98;
+    --on-copper: 17 19 22;
+    --teal: 72 190 175;
+    --danger: 248 113 113;
+    --ok: 74 222 128;
+  }
+
+  :root[data-theme='light'] {
+    color-scheme: light;
+    --base: 243 239 231;
+    --panel: 252 250 245;
+    --raised: 233 227 216;
+    --line: 212 204 190;
+    --ink: 30 32 36;
+    --muted: 92 98 106;
+    --copper: 160 88 40;
+    --copper-hi: 138 74 32;
+    --on-copper: 255 255 255;
+    --teal: 15 118 110;
+    --danger: 185 28 28;
+    --ok: 21 128 61;
+  }
+
+  body {
+    @apply bg-base text-ink antialiased;
+    /* A long name, address or file name breaks onto the next line
+     * instead of pushing a narrow screen sideways. */
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Phones: a quick double tap doesn't zoom the page. Pinch-zoom still
+ * works. `manipulation` allows panning and pinch-zoom but not
+ * double-tap-zoom; set on every element because a scrolling area stops
+ * the page's own value from reaching what's inside it. Anything that
+ * needs its own touch handling overrides this with a class. */
+@layer base {
+  * {
+    touch-action: manipulation;
+  }
+
+  /* iOS zooms in when a text box under 16px gets focus; keep them at
+   * 16px on phones so tapping into one doesn't jump the page. */
+  @media (max-width: 767px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+
+  /* Phones and touch screens (tablets too, as in Requestarr): everything
+   * tappable is at least 44px each way. */
+  @media (max-width: 767px), (pointer: coarse) {
+    button,
+    select,
+    .field {
+      min-height: 44px;
+    }
+    button {
+      min-width: 44px;
+    }
+    label:has(> input[type='checkbox']),
+    label:has(> input[type='radio']) {
+      min-height: 44px;
+    }
+  }
+}
+
+@layer components {
+  .field {
+    @apply w-full rounded-md border border-line bg-base px-3 py-2 text-ink placeholder:text-muted focus:border-copper focus:outline-hidden;
+  }
+  .btn {
+    @apply rounded-md bg-copper px-4 py-2 font-medium text-oncopper hover:bg-copper-hi disabled:opacity-50;
+  }
+  .btn-quiet {
+    @apply rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised disabled:opacity-50;
+  }
+  .card {
+    @apply rounded-lg border border-line bg-panel p-5;
+  }
+  /* The small catalog label over a heading, like a shelf mark on an
+   * archive box: "FRONT HALL", "SNES·0412". */
+  .shelfmark {
+    @apply font-mono text-[11px] uppercase tracking-[0.18em] text-muted;
+  }
+  /* A timeline bar whose end date isn't known fades out instead of
+   * stopping at a year it may not have. */
+  .fade-end {
+    -webkit-mask-image: linear-gradient(to right, #000 55%, transparent);
+    mask-image: linear-gradient(to right, #000 55%, transparent);
+  }
+}
+
+/* Phones and touch screens: links that stand alone (chips, years, and
+ * links drawn as buttons) get a 44px tap area. */
+@layer components {
+  @media (max-width: 767px), (pointer: coarse) {
+    .tap,
+    a.btn,
+    a.btn-quiet {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
+  }
+}
+
+/* The phone menu slides in from the left over a dimming backdrop. */
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.drawer-panel {
+  animation: drawer-in 200ms ease-out;
+}
+.drawer-backdrop {
+  animation: backdrop-in 200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-panel,
+  .drawer-backdrop {
+    animation: none;
+  }
+}

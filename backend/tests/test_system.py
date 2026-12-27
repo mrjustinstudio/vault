@@ -1,0 +1,88 @@
+from thevault import logbuffer
+from thevault.main import reset_password
+
+from .conftest import client_for, make_user, sign_in
+
+
+def test_health_is_open(client):
+    r = client.get("/api/system/health")
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+    assert r.headers["X-Frame-Options"] == "DENY"
+    assert r.headers["Cache-Control"] == "no-store"
+    csp = r.headers["Content-Security-Policy"]
+    assert "default-src 'self'" in csp and "frame-ancestors 'none'" in csp
+
+
+def test_status_names_the_app(admin_client):
+    r = admin_client.get("/api/system/status").json()
+    assert r["app"] == "The Vault" and r["version"]
+
+
+def test_one_version_everywhere(admin_client):
+    """Settings shows the installed package's version, the one in
+    pyproject.toml; the web app's package.json says the same."""
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    pyproject = (root / "backend" / "pyproject.toml").read_text(encoding="utf-8")
+    version = re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)
+    web = json.loads((root / "frontend" / "package.json").read_text(encoding="utf-8"))["version"]
+    assert admin_client.get("/api/system/status").json()["version"] == version == web
+
+
+def test_unknown_api_path_is_404(client):
+    assert client.get("/api/nothing-here").status_code == 404
+
+
+def test_logs_are_for_admins_and_hide_secrets(app, admin_client):
+    client_for(app).post("/api/auth/login", json={"username": "Boss", "password": "wrong wrong"})
+    import logging
+
+    logging.getLogger("thevault.test").warning("token=abc123secret password=hunter22")
+    r = admin_client.get("/api/system/logs", params={"q": "Wrong user name"})
+    assert r.status_code == 200
+    assert any("Wrong user name" in e["message"] for e in r.json()["entries"])
+    text = str(admin_client.get("/api/system/logs").json()["entries"])
+    assert "abc123secret" not in text and "hunter22" not in text
+    make_user(admin_client, "kid", "first password 1", must_change_password=False)
+    kid = sign_in(app, "kid", "first password 1")
+    assert kid.get("/api/system/logs").status_code == 403
+    assert admin_client.get("/api/system/logs", params={"level": "LOUD"}).status_code == 400
+    assert admin_client.delete("/api/system/logs").status_code == 200
+    assert len(logbuffer.buffer) == 0
+
+
+def test_reset_password_from_the_host(app, admin_client, capsys):
+    assert reset_password("nobody") == 1
+    assert reset_password("boss") == 0
+    out = capsys.readouterr().out
+    temp = out.split("Temporary password for boss: ")[1].split()[0]
+    c = sign_in(app, "Boss", temp)
+    assert c.get("/api/auth/status").json()["user"]["must_change_password"] is True
+    assert admin_client.get("/api/system/status").status_code == 401  # old session ended
+
+
+def test_site_files_and_icons_are_served_signed_out(tmp_path, monkeypatch):
+    """The built site's own files (the favicon, the home-screen icons and
+    the app manifest) load before anyone signs in; every other path gets
+    the page, and nothing outside the site folder is handed out."""
+    from thevault import main
+
+    (tmp_path / "index.html").write_text("<!doctype html><title>The Vault</title>", encoding="utf-8")
+    (tmp_path / "favicon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    (tmp_path / "apple-touch-icon.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (tmp_path / "manifest.json").write_text('{"name": "The Vault"}', encoding="utf-8")
+    monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
+    with client_for(main.create_app()) as c:
+        icon = c.get("/favicon.svg")
+        assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
+        assert c.get("/apple-touch-icon.png").headers["content-type"] == "image/png"
+        manifest = c.get("/manifest.json")
+        assert manifest.status_code == 200 and manifest.json() == {"name": "The Vault"}
+        page = c.get("/settings/connections")
+        assert page.status_code == 200 and "<title>The Vault</title>" in page.text
+        assert c.get("/api/connections").status_code == 401
+        assert "The Vault" in c.get("/..%2Fpyproject.toml").text

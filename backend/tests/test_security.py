@@ -1,0 +1,223 @@
+"""What a visitor who hasn't signed in can reach, and the switch from root
+to a plain user inside Docker."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.routing import APIRoute, iter_route_contexts
+
+from thevault import privileges
+
+from .conftest import client_for
+
+# The only API routes that answer before sign-in.
+OPEN = {
+    ("GET", "/api/system/health"),
+    ("GET", "/api/auth/status"),
+    ("POST", "/api/auth/setup"),
+    ("POST", "/api/auth/login"),
+    ("POST", "/api/auth/logout"),
+}
+
+
+def _routes(app):
+    for ctx in iter_route_contexts(app.routes):
+        if isinstance(ctx.original_route, APIRoute) and (ctx.path or "").startswith("/api/"):
+            for method in sorted(set(ctx.methods or ()) - {"HEAD", "OPTIONS"}):
+                yield method, ctx.path
+
+
+def test_every_other_api_route_needs_sign_in(app, admin_client):
+    seen = set(_routes(app))
+    assert OPEN <= seen and len(seen) > 30  # the walk found every route
+    with client_for(app) as visitor:
+        for method, path in sorted(seen - OPEN):
+            url = re.sub(r"\{[^}]+\}", "1", path)
+            r = visitor.request(method, url, json={})
+            assert r.status_code == 401, f"{method} {path} answered {r.status_code} before sign-in"
+
+
+def test_setup_closes_once_there_is_an_admin(app, admin_client):
+    with client_for(app) as visitor:
+        r = visitor.post("/api/auth/setup", json={"username": "Intruder", "password": "another long one"})
+        assert r.status_code in (403, 409)
+
+
+def test_the_shipped_compose_file_trusts_no_proxy_and_only_pulls():
+    compose = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(encoding="utf-8")
+    lines = [line.split("#", 1)[0] for line in compose.splitlines()]
+    # Trusting a whole Docker range would let Docker's gateway speak for any visitor.
+    assert not any("THEVAULT_TRUSTED_PROXIES" in line for line in lines)
+    # A stranger saves only this file, so there is nothing to build from.
+    assert not any(line.strip().startswith("build:") for line in lines)
+
+
+@pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/redoc"])
+def test_api_description_needs_sign_in(client, path):
+    r = client.get(path, follow_redirects=False)
+    assert r.status_code == 401
+    assert "paths" not in r.text
+
+
+def test_api_description_for_signed_in_profiles(admin_client):
+    r = admin_client.get("/openapi.json")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["info"]["title"] == "The Vault" and "/api/consoles" in body["paths"]
+    for page in ("/docs", "/redoc"):
+        r = admin_client.get(page, follow_redirects=False)
+        assert r.status_code == 307 and r.headers["location"] == "/openapi.json"
+
+
+def test_headers_on_the_web_page_too(client):
+    r = client.get("/settings")
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+    assert r.headers["X-Frame-Options"] == "DENY"
+    assert r.headers["Referrer-Policy"] == "same-origin"
+
+
+# --- Docker: root hands the data folder over, then becomes PUID:PGID ---
+
+
+class FakeOs:
+    """Stands in for the Linux-only calls, and records what was done."""
+
+    def __init__(self, monkeypatch, euid=0, owners=None, fail=()):
+        self.euid = euid
+        self.owners = owners if owners is not None else {}
+        self.fail = set(fail)
+        self.calls: list[tuple] = []
+        monkeypatch.setattr(privileges.os, "geteuid", lambda: self.euid, raising=False)
+        monkeypatch.setattr(
+            privileges.os, "setgroups", lambda g: self.calls.append(("setgroups", g)), raising=False
+        )
+        monkeypatch.setattr(
+            privileges.os, "setgid", lambda g: self.calls.append(("setgid", g)), raising=False
+        )
+        monkeypatch.setattr(privileges.os, "setuid", self._setuid, raising=False)
+        monkeypatch.setattr(privileges.os, "access", lambda p, mode: True)
+        monkeypatch.setattr(privileges, "_owner", lambda p: self.owners.get(Path(p).name, (0, 0)))
+        monkeypatch.setattr(privileges, "_chown", self._chown)
+
+    def _setuid(self, uid):
+        self.calls.append(("setuid", uid))
+        self.euid = uid
+
+    def _chown(self, path, uid, gid):
+        if Path(path).name in self.fail:
+            raise PermissionError("Operation not permitted")
+        self.calls.append(("chown", Path(path).name, uid, gid))
+        self.owners[Path(path).name] = (uid, gid)
+
+    def chowned(self):
+        return sorted(c[1] for c in self.calls if c[0] == "chown")
+
+    def switched(self):
+        return [c for c in self.calls if c[0] != "chown"]
+
+
+@pytest.fixture
+def data(tmp_path):
+    folder = tmp_path / "data"
+    (folder / "pictures" / "igdb").mkdir(parents=True)
+    (folder / "vault.db").write_bytes(b"")
+    (folder / "pictures" / "igdb" / "co1.jpg").write_bytes(b"")
+    return folder
+
+
+def test_root_hands_an_old_root_folder_over_then_drops(monkeypatch, data, capsys):
+    monkeypatch.setenv("PUID", "1026")
+    monkeypatch.setenv("PGID", "100")
+    fake = FakeOs(monkeypatch)
+    privileges.drop_root(data)
+    assert fake.chowned() == ["co1.jpg", "data", "igdb", "pictures", "vault.db"]
+    assert all(c[2:] == (1026, 100) for c in fake.calls if c[0] == "chown")
+    # Groups first, then the group, then the user: after setuid there's no way back.
+    assert fake.switched() == [("setgroups", []), ("setgid", 100), ("setuid", 1026)]
+    assert "gave 5 files and folders" in capsys.readouterr().err
+
+
+def test_a_folder_already_theirs_is_left_alone(monkeypatch, data):
+    monkeypatch.setenv("PUID", "1000")
+    monkeypatch.setenv("PGID", "1000")
+    mine = {name: (1000, 1000) for name in ("data", "pictures", "igdb", "vault.db", "co1.jpg")}
+    fake = FakeOs(monkeypatch, owners=mine)
+    privileges.drop_root(data)
+    assert fake.chowned() == []
+    assert fake.switched() == [("setgroups", []), ("setgid", 1000), ("setuid", 1000)]
+
+
+def test_a_root_owned_file_on_the_first_level_is_found(monkeypatch, data):
+    """reset-password run as root by an older image left vault.db to root."""
+    monkeypatch.setenv("PUID", "1000")
+    owners = {name: (1000, 1000) for name in ("data", "pictures", "igdb", "co1.jpg")}
+    fake = FakeOs(monkeypatch, owners=owners)
+    privileges.drop_root(data)
+    assert fake.chowned() == ["vault.db"]
+    assert ("setgid", 1000) in fake.calls  # PGID defaults to PUID
+
+
+@pytest.mark.parametrize(
+    "euid, env",
+    [
+        (1000, {"PUID": "1000"}),  # started as a user already (user: in compose)
+        (0, {}),  # outside Docker: no PUID
+        (0, {"PUID": "0"}),  # asked to stay root
+    ],
+)
+def test_nothing_changes(monkeypatch, data, euid, env):
+    monkeypatch.delenv("PUID", raising=False)
+    monkeypatch.delenv("PGID", raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    fake = FakeOs(monkeypatch, euid=euid)
+    privileges.drop_root(data)
+    assert fake.calls == []
+
+
+def test_windows_has_no_root_to_drop(monkeypatch, data):
+    monkeypatch.setenv("PUID", "1000")
+    monkeypatch.delattr(privileges.os, "geteuid", raising=False)
+    privileges.drop_root(data)  # no error
+
+
+@pytest.mark.parametrize("value", ["abc", "-5"])
+def test_a_bad_puid_stops_with_a_clear_message(monkeypatch, data, value):
+    monkeypatch.setenv("PUID", value)
+    FakeOs(monkeypatch)
+    with pytest.raises(SystemExit, match="PUID"):
+        privileges.drop_root(data)
+
+
+def test_a_file_that_wont_change_hands_is_reported(monkeypatch, data, capsys):
+    monkeypatch.setenv("PUID", "1000")
+    fake = FakeOs(monkeypatch, fail={"co1.jpg"})
+    privileges.drop_root(data)
+    assert "co1.jpg" not in fake.chowned() and "vault.db" in fake.chowned()
+    assert "couldn't give" in capsys.readouterr().err
+    assert ("setuid", 1000) in fake.calls
+
+
+def test_stops_when_the_folder_still_isnt_writable(monkeypatch, data):
+    monkeypatch.setenv("PUID", "1000")
+    FakeOs(monkeypatch)
+    monkeypatch.setattr(privileges.os, "access", lambda p, mode: False)
+    with pytest.raises(SystemExit, match="can't write"):
+        privileges.drop_root(data)
+
+
+def test_every_command_drops_root_first(monkeypatch):
+    """The server and reset-password both start by dropping root, before
+    anything opens the database."""
+    from thevault import main
+
+    order = []
+    monkeypatch.setattr(main, "drop_root", lambda d: order.append("drop"))
+    monkeypatch.setattr(main, "reset_password", lambda name: order.append("reset") or 0)
+    monkeypatch.setattr("sys.argv", ["thevault", "reset-password", "Boss"])
+    with pytest.raises(SystemExit):
+        main.run()
+    assert order == ["drop", "reset"]

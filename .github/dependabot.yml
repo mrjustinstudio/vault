@@ -1,0 +1,51 @@
+# Dependabot opens a pull request when something The Vault uses has a newer
+# version. Like any pull request, each one runs the Test checks (and the
+# package audit) before anyone merges it.
+# Small updates come grouped, one pull request per area per week; a new major
+# version comes on its own, since it may need code changes.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      web-minor-and-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    # The Docker build already installs the newest Python packages, so only
+    # raise a minimum in pyproject.toml when a new version falls outside it.
+    versioning-strategy: increase-if-necessary
+    groups:
+      python-minor-and-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # Odd-numbered Node releases never become LTS; move Node to the next
+      # LTS by hand, together with CI's node-version.
+      - dependency-name: node
+        update-types: [version-update:semver-major]

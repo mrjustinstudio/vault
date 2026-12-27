@@ -1,0 +1,106 @@
+"""Who is signed in: the session cookie, and the FastAPI dependencies that
+guard every API route.
+
+- ``signed_in_user``: any signed-in profile, even one that still has to
+  choose its own password (used by the change-password route).
+- ``current_user``: a signed-in profile that has chosen its own password.
+- ``require_admin``: the same, with the admin role.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+
+from fastapi import Depends, HTTPException, Request, Response
+from sqlalchemy.orm import Session
+
+from . import sessions
+from .db import get_session
+from .models import User
+
+COOKIE = "vault_session"
+
+
+def client_ip(request: Request) -> str:
+    # Behind a trusted reverse proxy, main.asgi_app() has already put the
+    # visitor's address here (X-Forwarded-For, believed only from
+    # THEVAULT_TRUSTED_PROXIES).
+    return request.client.host if request.client else "unknown"
+
+
+# More addresses than this in one THEVAULT_TRUSTED_PROXIES entry gets a
+# warning in the log: a whole Docker range lets any container (or Docker's
+# own gateway) speak for any visitor.
+WIDE_PROXY_RANGE = 256
+
+
+def wide_proxy_ranges(value: str) -> list[tuple[str, str]]:
+    """The entries of a trusted-proxies setting that cover too many
+    addresses, with how many ("every" for "*")."""
+    wide = []
+    for entry in (part.strip() for part in (value or "").split(",")):
+        if entry == "*":
+            wide.append((entry, "every"))
+            continue
+        try:
+            network = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            continue
+        if network.num_addresses > WIDE_PROXY_RANGE:
+            wide.append((entry, f"{network.num_addresses:,}"))
+    return wide
+
+
+def is_home_address(ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback
+
+
+def set_session_cookie(response: Response, request: Request, db: Session, user: User) -> None:
+    response.set_cookie(
+        COOKIE,
+        sessions.make_token(db, user.id, user.session_epoch),
+        max_age=sessions.MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        COOKIE, path="/", httponly=True, samesite="lax", secure=request.url.scheme == "https"
+    )
+
+
+def user_from_request(request: Request, db: Session) -> User | None:
+    data = sessions.read_token(db, request.cookies.get(COOKIE))
+    if data is None:
+        return None
+    user = db.get(User, data.user_id)
+    if user is None or not user.is_active or user.session_epoch != data.epoch:
+        return None
+    return user
+
+
+def signed_in_user(request: Request, db: Session = Depends(get_session)) -> User:
+    user = user_from_request(request, db)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Please sign in.")
+    return user
+
+
+def current_user(user: User = Depends(signed_in_user)) -> User:
+    if user.must_change_password:
+        raise HTTPException(status_code=403, detail="Choose your own password first.")
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only admins can do that.")
+    return user

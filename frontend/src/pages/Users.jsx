@@ -1,0 +1,189 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api.js';
+
+function NewProfile({ onMade }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [admin, setAdmin] = useState(false);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api('/users', {
+        method: 'POST',
+        body: { username, password, role: admin ? 'admin' : 'user' },
+      });
+      setUsername('');
+      setPassword('');
+      setAdmin(false);
+      onMade();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="card space-y-3">
+      <h3 className="font-medium">New profile</h3>
+      <p className="text-sm text-muted">
+        Everyone gets their own profile, so what they mark as owned or wanted stays theirs.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <input className="field" placeholder="User name" aria-label="New user name" value={username}
+          onChange={(e) => setUsername(e.target.value)} />
+        <input className="field" placeholder="First password (they change it)" aria-label="First password"
+          value={password} onChange={(e) => setPassword(e.target.value)} />
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} /> Admin
+      </label>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      <button className="btn" disabled={busy || !username || !password}>Make profile</button>
+    </form>
+  );
+}
+
+// The Requestarr profile "I want this" asks as. Nobody is linked until an
+// admin says so here; The Vault checks the name with Requestarr first.
+function RequestarrName({ u, onSave }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(u.requestarr_name || u.username);
+  if (!open) {
+    return (
+      <button type="button" className="btn-quiet" onClick={() => setOpen(true)}>
+        {u.requestarr_name ? 'Change Requestarr link' : 'Link to Requestarr'}
+      </button>
+    );
+  }
+  return (
+    <form
+      className="flex w-full flex-wrap justify-end gap-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await onSave({ requestarr_name: name.trim() })) setOpen(false);
+      }}
+    >
+      <label className="min-w-[12rem] flex-1">
+        <span className="sr-only">{u.username}&apos;s user name in Requestarr</span>
+        <input className="field" placeholder="Not linked" value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <button type="submit" className="btn">
+        Save
+      </button>
+    </form>
+  );
+}
+
+function Row({ u, me, onChange, onError }) {
+  const [resetting, setResetting] = useState(false);
+  const [temp, setTemp] = useState('');
+
+  const patch = async (body) => {
+    try {
+      await api(`/users/${u.id}`, { method: 'PATCH', body });
+      onChange();
+      return true;
+    } catch (err) {
+      onError(err.message);
+      return false;
+    }
+  };
+  const reset = async () => {
+    try {
+      await api(`/users/${u.id}/password`, { method: 'POST', body: { password: temp } });
+      setResetting(false);
+      setTemp('');
+      onChange();
+    } catch (err) {
+      onError(err.message);
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm(`Remove ${u.username}'s profile?`)) return;
+    try {
+      await api(`/users/${u.id}`, { method: 'DELETE' });
+      onChange();
+    } catch (err) {
+      onError(err.message);
+    }
+  };
+
+  return (
+    <li className="py-3">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="mr-auto">
+          <div className="font-medium">{u.username}</div>
+          <div className="text-xs text-muted">
+            {u.is_admin ? 'Admin' : 'User'}
+            {!u.is_active && ' · turned off'}
+            {u.must_change_password && ' · has to choose a password'}
+            {u.requestarr_name ? ` · ${u.requestarr_name} in Requestarr` : ' · not linked to Requestarr'}
+          </div>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button className="btn-quiet" onClick={() => patch({ role: u.is_admin ? 'user' : 'admin' })}>
+            {u.is_admin ? 'Make user' : 'Make admin'}
+          </button>
+          {u.id !== me.id && (
+            <button className="btn-quiet" onClick={() => patch({ is_active: !u.is_active })}>
+              {u.is_active ? 'Turn off' : 'Turn on'}
+            </button>
+          )}
+          <button className="btn-quiet" onClick={() => setResetting((v) => !v)}>Reset password</button>
+          {u.id !== me.id && <button className="btn-quiet" onClick={remove}>Remove</button>}
+          <RequestarrName u={u} onSave={patch} />
+        </div>
+      </div>
+      {resetting && (
+        <div className="mt-2 flex justify-end gap-2">
+          <input className="field max-w-xs" placeholder="Temporary password" aria-label={`Temporary password for ${u.username}`}
+            value={temp} onChange={(e) => setTemp(e.target.value)} />
+          <button className="btn" disabled={!temp} onClick={reset}>Save</button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+export default function Users({ me }) {
+  const [users, setUsers] = useState(null);
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      setUsers(await api('/users'));
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  return (
+    <div className="space-y-6">
+      <NewProfile onMade={load} />
+      <div className="card">
+        <h3 className="mb-2 font-medium">Profiles</h3>
+        {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
+        {!users ? (
+          <p className="text-sm text-muted">Loading…</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {users.map((u) => (
+              <Row key={u.id} u={u} me={me} onChange={load} onError={setError} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

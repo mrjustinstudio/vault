@@ -1,0 +1,153 @@
+"""Settings > Connections: admins paste Arcadarr's and Requestarr's address
+and key, the Twitch app IGDB needs, and the contact Wikimedia asks for.
+
+A key is tried before it's kept, and never sent back: pages only learn
+whether one is saved and where it came from (this page or the server's
+environment settings).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from .. import connections
+from ..auth import require_admin
+from ..db import get_session
+from ..models import User
+from ..services import igdb, library, requesting, runner
+from ..sources import http as net
+from ..sources import igdb as igdb_source
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/connections", tags=["connections"])
+
+Service = Literal["arcadarr", "requestarr"]
+NAMES = {"arcadarr": "Arcadarr", "requestarr": "Requestarr"}
+
+
+class ServiceIn(BaseModel):
+    # Leave either out (or empty) to keep the one already in use.
+    url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=300)
+
+
+class TwitchIn(BaseModel):
+    # Leave either out (or empty) to keep the one already in use.
+    client_id: str | None = Field(default=None, max_length=100)
+    client_secret: str | None = Field(default=None, max_length=100)
+
+
+class ContactIn(BaseModel):
+    contact: str | None = Field(default=None, max_length=200)
+
+
+def _all() -> dict:
+    value, source = connections.contact()
+    return {
+        **{s: connections.describe(s) for s in connections.SERVICES},
+        "igdb": connections.describe_igdb(),
+        "contact": {"value": value or None, "from": source},
+    }
+
+
+@router.get("")
+def read(_: User = Depends(require_admin)) -> dict:
+    return _all()
+
+
+@router.put("/contact")
+def set_contact(
+    body: ContactIn, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+) -> dict:
+    value = " ".join((body.contact or "").split())
+    # Reviewed: admins only, and ContactIn caps the value at 200 characters.
+    # codeql[py/polynomial-redos]
+    if value and not connections.CONTACT_RE.match(value):
+        raise HTTPException(
+            status_code=422, detail="Give an email address, or a web address starting with https://."
+        )
+    connections.save_contact(db, value or None)
+    log.info("Wikimedia contact %s by profile %s", "saved" if value else "cleared", admin.id)
+    return _all()
+
+
+@router.put("/igdb")
+def save_igdb(
+    body: TwitchIn, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+) -> dict:
+    """Check a Twitch app's Client ID and secret with Twitch and IGDB, keep
+    them, and start reading game details."""
+    now = connections.igdb()
+    client_id = (body.client_id or "").strip() or now.client_id
+    secret = (body.client_secret or "").strip() or now.secret
+    if not client_id or not secret:
+        raise HTTPException(status_code=422, detail="Give the Twitch app's Client ID and its secret.")
+    if not connections.TWITCH_RE.match(client_id) or not connections.TWITCH_RE.match(secret):
+        raise HTTPException(
+            status_code=422,
+            detail="Those don't look like a Client ID and secret. Paste them again, without spaces.",
+        )
+    try:
+        said = igdb_source.check(client_id, secret)
+    except (igdb_source.Refused, igdb_source.BadQuery, net.SourceError) as e:
+        log.info("IGDB connection not saved: the check failed")
+        raise HTTPException(status_code=400, detail=f"{e} Nothing was saved.") from e
+    connections.save_igdb(db, client_id, secret)
+    log.info("IGDB connection saved by profile %s", admin.id)
+    started = runner.start(igdb.SOURCE) is not None
+    then = " Game details are loading now; Settings > Game data shows how far along." if started else ""
+    return {**_all(), "detail": f"{said} Saved.{then}"}
+
+
+@router.delete("/igdb")
+def forget_igdb(admin: User = Depends(require_admin), db: Session = Depends(get_session)) -> dict:
+    connections.forget(db, connections.IGDB)
+    igdb_source.forget_signins()
+    log.info("IGDB connection removed from the page by profile %s", admin.id)
+    return _all()
+
+
+@router.put("/{service}")
+def check_and_save(
+    service: Service,
+    body: ServiceIn,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_session),
+) -> dict:
+    name = NAMES[service]
+    now = connections.get(service)
+    url = (body.url or "").strip().rstrip("/") or now.url
+    key = (body.api_key or "").strip() or now.key
+    if not url or not key:
+        raise HTTPException(status_code=422, detail=f"Give {name}'s address and its key.")
+    if not connections.URL_RE.match(url):
+        raise HTTPException(status_code=422, detail="The address should look like http://192.168.1.10:6502.")
+    if not connections.KEY_RE.match(key):
+        raise HTTPException(
+            status_code=422, detail="That doesn't look like a key. Paste it again, without spaces."
+        )
+    try:
+        if service == "arcadarr":
+            said = library.check(url, key)
+        else:
+            said = requesting.check(url, key, admin)
+    except (library.Refused, requesting.Problem, net.SourceError) as e:
+        log.info("%s connection not saved: the check failed", name)
+        raise HTTPException(status_code=400, detail=f"{e} Nothing was saved.") from e
+    connections.save(db, service, url, key)
+    log.info("%s connection saved by profile %s", name, admin.id)
+    return {**_all(), "detail": f"{said} Saved."}
+
+
+@router.delete("/{service}")
+def forget(
+    service: Service, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+) -> dict:
+    connections.forget(db, service)
+    log.info("%s connection removed from the page by profile %s", NAMES[service], admin.id)
+    return _all()

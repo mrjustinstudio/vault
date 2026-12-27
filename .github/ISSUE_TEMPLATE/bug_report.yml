@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in The Vault doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. Security problems go by email instead (see SECURITY.md).
+        Please leave out addresses, keys, passwords and people's names.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to show it
+      placeholder: |
+        1. Open Settings, Game data
+        2. Press Load now
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: The Vault version
+      description: Settings shows it, or the image tag you run.
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options:
+        - Docker on Linux
+        - Docker on a NAS (Synology, Unraid, TrueNAS ...)
+        - Docker Desktop (Windows or Mac)
+        - From source
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: From the Logs page (or `docker logs vault`), around the time it happened.
+      render: text

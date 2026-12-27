@@ -1,0 +1,698 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import App from './App.jsx';
+
+function reply(status, body) {
+  return Promise.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) });
+}
+
+function mockFetch(routes) {
+  const fn = vi.fn((url, init = {}) => {
+    const key = `${init.method || 'GET'} ${url}`;
+    const handler = routes[key];
+    if (!handler) return reply(404, { detail: `no mock for ${key}` });
+    return typeof handler === 'function' ? handler(init) : reply(200, handler);
+  });
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
+const renderAt = (path) =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+
+const kid = { id: 2, username: 'kid', display_name: null, role: 'user', is_admin: false, is_active: true, must_change_password: false };
+const signedIn = { 'GET /api/auth/status': { setup_needed: false, user: kid } };
+
+const nesCard = {
+  slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES', kind: 'home', generation: 3,
+  maker: 'Nintendo', released: '1983-07-15', start: 1983, end: 2003, end_status: 'ended', picture: '/api/pictures/3',
+};
+const gbCard = {
+  slug: 'gb', name: 'Game Boy', short_name: 'GB', kind: 'handheld', generation: 4,
+  maker: 'Nintendo', released: '1989', start: 1989, end: 1995, end_status: 'unknown', picture: null,
+};
+const ps5Card = {
+  slug: 'ps5', name: 'PlayStation 5', short_name: 'PS5', kind: 'home', generation: 9,
+  maker: 'Sony', released: '2020-11-12', start: 2020, end: 2026, end_status: 'on_sale', picture: null,
+};
+const mdCard = {
+  slug: 'md', name: 'Mega Drive / Genesis', short_name: 'Genesis', kind: 'home', generation: 4,
+  maker: 'Sega', released: null, start: null, end: null, end_status: null, picture: null,
+};
+const consoles = { consoles: [nesCard, gbCard, mdCard, ps5Card], first_year: 1983, last_year: 2026 };
+
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem('vault-theme', 'dark');
+});
+
+describe('Timeline', () => {
+  it('draws each console from launch to its end, and zooms', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles': consoles });
+    renderAt('/timeline');
+    const wide = await screen.findByRole('region', { name: 'Timeline, left to right' });
+    const nes = within(wide).getByRole('link', { name: 'Nintendo Entertainment System, 1983 to 2003' });
+    expect(nes).toHaveAttribute('href', '/consoles/nes');
+    expect(nes.style.width).toBe('504px'); // 21 years at 24 px
+    const gb = within(wide).getByRole('link', { name: 'Game Boy, 1989, end not known' });
+    expect(gb.className).toContain('fade-end');
+    expect(within(wide).getByRole('link', { name: 'PlayStation 5, 2020 to now' })).toBeInTheDocument();
+    expect(within(wide).getByText('3rd generation')).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(within(wide).getByRole('button', { name: 'Zoom in' }));
+    expect(nes.style.width).toBe('756px');
+
+    const phone = screen.getByRole('region', { name: 'Timeline, by year' });
+    expect(within(phone).getByRole('link', { name: '1985' })).toHaveAttribute('href', '/years/1985');
+    expect(within(phone).getByRole('link', { name: 'Nintendo Entertainment System' })).toHaveAttribute('href', '/consoles/nes');
+    expect(within(phone).getByRole('link', { name: 'NES ends' })).toBeInTheDocument();
+    expect(within(phone).queryByRole('link', { name: 'GB ends' })).not.toBeInTheDocument();
+
+    // Every console name on the phone view is a 44px tap target (.tap).
+    for (const link of within(phone).getAllByRole('link')) expect(link.className).toContain('tap');
+
+    const noDate = screen.getByRole('region', { name: 'No launch date yet' });
+    const md = within(within(noDate).getByRole('list')).getByRole('link', { name: 'Mega Drive / Genesis' });
+    expect(md).toHaveAttribute('href', '/consoles/md');
+    expect(md.className).toContain('tap');
+  });
+
+  it('says when nothing is loaded yet', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles': { consoles: [], first_year: null, last_year: 2026 } });
+    renderAt('/timeline');
+    expect(await screen.findByText(/No launch dates yet/)).toBeInTheDocument();
+  });
+
+  it('is in the phone menu', async () => {
+    mockFetch(signedIn);
+    renderAt('/');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Open menu' }));
+    const menu = screen.getByRole('navigation', { name: 'Pages' });
+    expect(within(menu).getByRole('link', { name: 'Timeline' })).toHaveAttribute('href', '/timeline');
+    expect(within(menu).getByRole('link', { name: 'Consoles' })).toHaveAttribute('href', '/consoles');
+  });
+});
+
+describe('Consoles', () => {
+  it('lists every console by generation', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles': consoles });
+    renderAt('/consoles');
+    const third = await screen.findByRole('region', { name: '3rd generation' });
+    expect(within(third).getByRole('link', { name: /Nintendo Entertainment System/ })).toHaveAttribute('href', '/consoles/nes');
+    const fourth = screen.getByRole('region', { name: '4th generation' });
+    expect(within(fourth).getByText('Nintendo · Handheld · 1989, end not known')).toBeInTheDocument();
+    expect(within(fourth).getByText('Sega · Home console · Launch date not known')).toBeInTheDocument();
+  });
+});
+
+describe('Console page', () => {
+  const nes = {
+    slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES', kind: 'home', generation: 3,
+    media: 'Cartridge', maker: { name: 'Nintendo', slug: 'nintendo' }, released: '1983-07-15',
+    releases: [
+      { region: 'na', name: 'North America', date: '1985-10-18' },
+      { region: 'eu', name: 'Europe', date: '1986-09' },
+      { region: 'jp', name: 'Japan', date: '1983-07-15' },
+    ],
+    discontinued: '2003-09-25', end_status: 'ended', units_sold: 61910000,
+    intro: 'The Nintendo Entertainment System is an 8-bit home console.',
+    wikipedia_url: 'https://en.wikipedia.org/wiki/Nintendo_Entertainment_System',
+    picture: { url: '/api/pictures/3', artist: 'Evan-Amos', license: 'Public domain', license_url: null, page_url: 'https://commons.wikimedia.org/wiki/File:NES.jpg' },
+    before: null,
+    after: { slug: 'snes', name: 'Super Nintendo Entertainment System', short_name: 'SNES' },
+    same_maker: [{ slug: 'gb', name: 'Game Boy', short_name: 'GB' }],
+  };
+
+  it('shows the facts, photo credit and history', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes': nes });
+    renderAt('/consoles/nes');
+    expect(await screen.findByRole('heading', { name: 'Nintendo Entertainment System' })).toBeInTheDocument();
+    expect(screen.getByText('3rd generation · Home console')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Nintendo' })).toHaveAttribute('href', '/companies/nintendo');
+    expect(screen.getByText('Launched in North America')).toBeInTheDocument();
+    expect(screen.getByText('Oct 18, 1985')).toBeInTheDocument();
+    expect(screen.getByText('Sep 1986')).toBeInTheDocument();
+    expect(screen.getByText('Sep 25, 2003')).toBeInTheDocument();
+    expect(screen.getByText('61.9 million')).toBeInTheDocument();
+    expect(screen.getByText('Cartridge')).toBeInTheDocument();
+    expect(screen.getByAltText('The Nintendo Entertainment System')).toHaveAttribute('src', '/api/pictures/3');
+    expect(screen.getByText(/Evan-Amos · Public domain/)).toBeInTheDocument();
+    expect(screen.getByText(/8-bit home console/)).toBeInTheDocument();
+    const wiki = screen.getByRole('link', { name: 'Wikipedia' });
+    expect(wiki).toHaveAttribute('href', nes.wikipedia_url);
+    expect(wiki).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByRole('link', { name: 'CC BY-SA 4.0' })).toHaveAttribute(
+      'href', 'https://creativecommons.org/licenses/by-sa/4.0/',
+    );
+    expect(screen.getByRole('link', { name: 'Came after: Super Nintendo Entertainment System →' })).toHaveAttribute('href', '/consoles/snes');
+    expect(screen.queryByText(/Came before/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Game Boy' })).toHaveAttribute('href', '/consoles/gb');
+  });
+
+  it('links a photo credit to its license', async () => {
+    const picture = { ...nes.picture, license: 'CC BY-SA 3.0', license_url: 'https://creativecommons.org/licenses/by-sa/3.0' };
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes': { ...nes, picture } });
+    renderAt('/consoles/nes');
+    expect(await screen.findByRole('link', { name: 'CC BY-SA 3.0' })).toHaveAttribute('href', picture.license_url);
+    expect(screen.getByText(/Evan-Amos ·/)).toBeInTheDocument();
+  });
+
+  it('never makes a link of anything but a web address', async () => {
+    const picture = { ...nes.picture, license: 'Odd license', license_url: 'javascript:alert(1)' };
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes': { ...nes, picture } });
+    renderAt('/consoles/nes');
+    expect(await screen.findByText('Odd license')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Odd license' })).not.toBeInTheDocument();
+  });
+
+  it('copes with a console that has few facts', async () => {
+    const md = {
+      ...nes, slug: 'md', name: 'Mega Drive / Genesis', short_name: 'Genesis', generation: 4,
+      maker: { name: 'Sega', slug: null }, released: null, releases: [], discontinued: null, end_status: null,
+      units_sold: null, intro: null, wikipedia_url: null, picture: null, after: null, same_maker: [],
+    };
+    mockFetch({ ...signedIn, 'GET /api/consoles/md': md });
+    renderAt('/consoles/md');
+    expect(await screen.findByText('First launched')).toBeInTheDocument();
+    expect(screen.getAllByText('Not known')).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: 'Sega' })).not.toBeInTheDocument();
+    expect(screen.queryByText('History')).not.toBeInTheDocument();
+  });
+
+  it('says when there is no such console', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles/nope': () => reply(404, { detail: 'No such console.' }) });
+    renderAt('/consoles/nope');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No such console.');
+  });
+});
+
+describe('Console game list', () => {
+  const nesPage = {
+    slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES', kind: 'home', generation: 3,
+    media: 'Cartridge', maker: { name: 'Nintendo', slug: 'nintendo' }, released: '1983-07-15', releases: [],
+    discontinued: null, end_status: 'ended', units_sold: null, intro: null, wikipedia_url: null, picture: null,
+    before: null, after: null, same_maker: [],
+    games: { all: 3, na: 3, eu: 2, jp: 2, unlicensed: 1 },
+  };
+  const mega = { slug: 'mega-man', title: 'Mega Man', regions: ['na', 'eu', 'jp'], unlicensed: false, versions: 3 };
+  const zelda = { slug: 'the-legend-of-zelda', title: 'The Legend of Zelda', regions: ['na', 'jp'], unlicensed: false, versions: 2 };
+  const smb = { slug: 'super-mario-bros', title: 'Super Mario Bros.', regions: ['na', 'eu', 'jp'], unlicensed: false, versions: 2 };
+  const tetris = { slug: 'tetris', title: 'Tetris', regions: ['na'], unlicensed: true, versions: 1 };
+  const page = (games, total, letters, extra = {}) => ({
+    console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' },
+    total, offset: 0, limit: 100, letters, counts: nesPage.games, games, ...extra,
+  });
+  const letters = { L: 1, M: 1, S: 1 };
+
+  it('pages through a console\'s games by region, letter and search', async () => {
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes': nesPage,
+      'GET /api/consoles/nes/games?region=all': page([zelda, mega], 3, letters),
+      'GET /api/consoles/nes/games?region=all&offset=2': page([smb], 3, letters),
+      'GET /api/consoles/nes/games?region=eu': page([mega, smb], 2, { M: 1, S: 1 }),
+      'GET /api/consoles/nes/games?region=all&letter=M': page([mega], 1, letters),
+      'GET /api/consoles/nes/games?region=all&unlicensed=true': page([zelda, mega, smb, tetris], 4, { ...letters, T: 1 }),
+      'GET /api/consoles/nes/games?region=all&q=zel': page([zelda], 1, { L: 1 }),
+      'GET /api/consoles/nes/games?region=all&q=nothing': page([], 0, {}),
+    });
+    renderAt('/consoles/nes');
+    const user = userEvent.setup();
+    const list = await screen.findByRole('region', { name: 'Games' });
+    expect(within(list).getByText('3 released, plus 1 unlicensed')).toBeInTheDocument();
+    expect(await within(list).findByRole('link', { name: /Mega Man/ })).toHaveAttribute('href', '/consoles/nes/games/mega-man');
+    expect(within(list).getByText('3 games')).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'All 3' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(within(list).getByRole('button', { name: 'Show more (1 left)' }));
+    expect(await within(list).findByRole('link', { name: /Super Mario Bros\./ })).toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument();
+
+    await user.click(within(list).getByRole('button', { name: 'Europe 2' }));
+    expect(await within(list).findByText('2 games')).toBeInTheDocument();
+    expect(within(list).queryByRole('link', { name: /Zelda/ })).not.toBeInTheDocument();
+
+    await user.click(within(list).getByRole('button', { name: 'All 3' }));
+    await user.click(await within(list).findByRole('button', { name: 'M, 1' }));
+    expect(await within(list).findByText('1 game')).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'M, 1' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(within(list).getByRole('button', { name: 'All' }));
+    await user.click(within(list).getByRole('checkbox', { name: 'Show unlicensed games' }));
+    const tetrisLink = await within(list).findByRole('link', { name: /Tetris/ });
+    expect(within(tetrisLink).getByText('Unl')).toBeInTheDocument();
+    await user.click(within(list).getByRole('checkbox', { name: 'Show unlicensed games' }));
+
+    await user.type(within(list).getByRole('searchbox', { name: "Search this console's games" }), 'zel');
+    expect(await within(list).findByText('1 game')).toBeInTheDocument();
+    expect(within(list).getByRole('link', { name: /The Legend of Zelda/ })).toBeInTheDocument();
+    await user.clear(within(list).getByRole('searchbox'));
+    await user.type(within(list).getByRole('searchbox'), 'nothing');
+    expect(await within(list).findByText('Nothing found for “nothing”.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/consoles/nes/games?region=all&q=nothing', expect.anything());
+  });
+
+  it('says when a console has no game list yet', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes': { ...nesPage, games: { all: 0, na: 0, eu: 0, jp: 0, unlicensed: 0 } } });
+    renderAt('/consoles/nes');
+    expect(await screen.findByText('No game list for this console yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Games' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Game page', () => {
+  const megaMan = {
+    slug: 'mega-man', title: 'Mega Man',
+    console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' },
+    other_names: [{ region: 'jp', title: 'Rockman' }],
+    regions: ['na', 'eu', 'jp'], unlicensed: false, listed: true, source: 'No-Intro',
+    versions: [
+      { name: 'Mega Man (USA)', title: 'Mega Man', regions: ['USA'], areas: ['na'], languages: [], revision: null, serial: 'NES-MN-USA', size: 131088, discs: 1, unlicensed: false, list: 'NES' },
+      { name: 'Mega Man (Europe) (Rev 1)', title: 'Mega Man', regions: ['Europe'], areas: ['eu'], languages: ['En', 'Fr'], revision: 'Rev 1', serial: null, size: 131088, discs: 1, unlicensed: false, list: 'NES' },
+    ],
+  };
+
+  it('shows its names and versions', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes/games/mega-man': megaMan });
+    renderAt('/consoles/nes/games/mega-man');
+    expect(await screen.findByRole('heading', { name: 'Mega Man' })).toBeInTheDocument();
+    const back = screen.getByRole('link', { name: 'Nintendo Entertainment System' });
+    expect(back).toHaveAttribute('href', '/consoles/nes');
+    expect(back.className).toContain('tap'); // 44px on phones
+    expect(screen.getByText('Rockman')).toBeInTheDocument();
+    expect(screen.getByText('North America, Europe, Japan')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Versions (2)' })).toBeInTheDocument();
+    expect(screen.getByText('USA · Serial NES-MN-USA · 128 KB')).toBeInTheDocument();
+    expect(screen.getByText('Europe · Languages: En, Fr · Rev 1 · 128 KB')).toBeInTheDocument();
+    expect(screen.getByText('From the No-Intro list.')).toBeInTheDocument();
+    expect(screen.queryByText(/older game list/)).not.toBeInTheDocument();
+  });
+
+  it('marks a game a newer list dropped, and an unlicensed one', async () => {
+    const tetris = {
+      ...megaMan, slug: 'tetris', title: 'Tetris', variant: 'Capcom Town', other_names: [], regions: [], unlicensed: true, listed: false,
+      source: 'Redump',
+      versions: [{ ...megaMan.versions[0], name: 'Tetris (Korea) (Disc 1)', regions: ['Korea'], serial: null, discs: 2, size: null, unlicensed: true }],
+    };
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes/games/tetris': tetris });
+    renderAt('/consoles/nes/games/tetris');
+    expect(await screen.findByText(/older game list had this game/)).toBeInTheDocument();
+    expect(screen.getByText('Capcom Town')).toBeInTheDocument();
+    expect(screen.getByText('Other regions only')).toBeInTheDocument();
+    expect(screen.getByText("Sold without the console maker's license")).toBeInTheDocument();
+    expect(screen.getByText('Korea · 2 discs · Unlicensed')).toBeInTheDocument();
+  });
+
+  it('says when there is no such game', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes/games/nope': () => reply(404, { detail: 'No such game.' }) });
+    renderAt('/consoles/nes/games/nope');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No such game.');
+  });
+});
+
+describe('Year page', () => {
+  it('shows what happened that year and steps to the next', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/years/1985': {
+        year: 1985, first_year: 1983, last_year: 2026, launched: [],
+        arrived: [{ console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' }, region: 'na', name: 'North America', date: '1985-10-18' }],
+        ended: [], on_sale: [{ slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' }],
+      },
+      'GET /api/years/1986': { year: 1986, first_year: 1983, last_year: 2026, launched: [], arrived: [], ended: [], on_sale: [] },
+    });
+    renderAt('/years/1985');
+    expect(await screen.findByRole('heading', { name: '1985' })).toBeInTheDocument();
+    expect(screen.getByText('came to North America')).toBeInTheDocument();
+    expect(screen.getByText('Oct 18, 1985')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '← 1984' })).toHaveAttribute('href', '/years/1984');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('link', { name: '1986 →' }));
+    expect(await screen.findByText('Nothing recorded for 1986 yet.')).toBeInTheDocument();
+  });
+
+  it('stops at the first year', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/years/1983': { year: 1983, first_year: 1983, last_year: 2026, launched: [nesCard], arrived: [], ended: [], on_sale: [] },
+    });
+    renderAt('/years/1983');
+    const launched = await screen.findByRole('region', { name: 'First launched in 1983' });
+    expect(within(launched).getByRole('link', { name: /Nintendo Entertainment System/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '← 1982' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Company page', () => {
+  it('shows the facts, consoles and game series', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/companies/nintendo': {
+        slug: 'nintendo', name: 'Nintendo', country: 'Japan', founded: '1889-09-23',
+        wikipedia_url: 'https://en.wikipedia.org/wiki/Nintendo',
+        logo: { url: '/api/pictures/9', artist: 'Nintendo', license: 'PD-textlogo', license_url: null, page_url: null },
+        consoles: [nesCard],
+        series: [{ slug: 'super-mario', name: 'Super Mario', started: '1985', role: 'Made and published', wikipedia_url: 'https://en.wikipedia.org/wiki/Super_Mario' }],
+      },
+    });
+    renderAt('/companies/nintendo');
+    expect(await screen.findByRole('heading', { name: 'Nintendo' })).toBeInTheDocument();
+    expect(screen.getByText('Japan · Founded Sep 23, 1889')).toBeInTheDocument();
+    expect(screen.getByAltText('Nintendo logo')).toHaveAttribute('src', '/api/pictures/9');
+    expect(screen.getByRole('link', { name: /Nintendo Entertainment System/ })).toHaveAttribute('href', '/consoles/nes');
+    expect(screen.getByRole('link', { name: 'Super Mario' })).toHaveAttribute('href', '/series/super-mario');
+    expect(screen.getByText('· Made and published')).toBeInTheDocument();
+  });
+});
+
+describe('Search', () => {
+  const found = {
+    q: 'mario',
+    consoles: [],
+    companies: [{ slug: 'nintendo', name: 'Nintendo', country: 'Japan' }],
+    series: [{ slug: 'super-mario', name: 'Super Mario', started: '1985' }],
+    games: [
+      { slug: 'super-mario-bros', title: 'Super Mario Bros.', console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' }, regions: ['na', 'jp'] },
+      { slug: 'super-mario-land', title: 'Super Mario Land', console: { slug: 'gb', name: 'Game Boy', short_name: 'GB' }, regions: ['na'] },
+    ],
+    games_total: 120,
+  };
+
+  it('finds games, series and companies as you type, and keeps the search in the address', async () => {
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/search?q=mario': found,
+      'GET /api/search?q=famicom': {
+        q: 'famicom', companies: [], series: [], games: [], games_total: 0,
+        consoles: [{ slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES', kind: 'home', generation: 3, maker: 'Nintendo' }],
+      },
+      'GET /api/search?q=zzzz': { q: 'zzzz', consoles: [], companies: [], series: [], games: [], games_total: 0 },
+    });
+    renderAt('/search');
+    const user = userEvent.setup();
+    expect(await screen.findByText('Type at least two letters.')).toBeInTheDocument();
+    const box = screen.getByRole('searchbox', { name: 'Search The Vault' });
+    expect(box).toHaveFocus();
+    await user.type(box, 'mario');
+    const games = await screen.findByRole('region', { name: 'Games (120)' });
+    expect(within(games).getByRole('link', { name: /Super Mario Bros\./ })).toHaveAttribute('href', '/consoles/nes/games/super-mario-bros');
+    expect(within(games).getByText('GB')).toHaveAttribute('title', 'Game Boy');
+    expect(screen.getByText('The closest 2 of 120. Add a word to narrow it down.')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Series' })).getByRole('link', { name: /Super Mario/ })).toHaveAttribute('href', '/series/super-mario');
+    expect(within(screen.getByRole('region', { name: 'Companies' })).getByRole('link', { name: /Nintendo/ })).toHaveAttribute('href', '/companies/nintendo');
+    expect(screen.queryByRole('region', { name: 'Consoles' })).not.toBeInTheDocument();
+
+    await user.clear(box);
+    await user.type(box, 'famicom');
+    const consolesFound = await screen.findByRole('region', { name: 'Consoles' });
+    expect(within(consolesFound).getByRole('link', { name: /Nintendo Entertainment System/ })).toHaveAttribute('href', '/consoles/nes');
+
+    await user.clear(box);
+    await user.type(box, 'zzzz');
+    expect(await screen.findByText('Nothing found for “zzzz”.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/search?q=zzzz', expect.anything());
+  });
+
+  it('opens with a search from the address', async () => {
+    mockFetch({ ...signedIn, 'GET /api/search?q=mario': found });
+    renderAt('/search?q=mario');
+    expect(await screen.findByRole('region', { name: 'Games (120)' })).toBeInTheDocument();
+    expect(screen.getByRole('searchbox')).toHaveValue('mario');
+  });
+
+  it('is in the menus', async () => {
+    mockFetch(signedIn);
+    renderAt('/');
+    expect(within(await screen.findByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Search' })).toHaveAttribute('href', '/search');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open menu' }));
+    expect(within(screen.getByRole('navigation', { name: 'Pages' })).getByRole('link', { name: 'Search' })).toHaveAttribute('href', '/search');
+  });
+});
+
+describe('Series page', () => {
+  const mario = {
+    slug: 'super-mario', name: 'Super Mario', started: '1985', wikipedia_url: 'https://en.wikipedia.org/wiki/Super_Mario',
+    developer: { slug: 'nintendo', name: 'Nintendo' }, publisher: null, match: 'super mario',
+    games_total: 3, games_shown: 3,
+    consoles: [
+      { console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' }, games: [{ slug: 'super-mario-bros', title: 'Super Mario Bros.', regions: ['na', 'eu', 'jp'] }] },
+      { console: { slug: 'gb', name: 'Game Boy', short_name: 'GB' }, games: [
+        { slug: 'super-mario-land', title: 'Super Mario Land', regions: ['na'] },
+        { slug: 'super-mario-land-2', title: 'Super Mario Land 2', regions: ['na'] },
+      ] },
+    ],
+  };
+
+  it('shows who makes it and its games console by console', async () => {
+    mockFetch({ ...signedIn, 'GET /api/series/super-mario': mario });
+    renderAt('/series/super-mario');
+    expect(await screen.findByRole('heading', { name: 'Super Mario' })).toBeInTheDocument();
+    expect(screen.getByText('1985')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Nintendo' })).toHaveAttribute('href', '/companies/nintendo');
+    expect(screen.getByText('Not known')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Wikipedia' })).toHaveAttribute('href', mario.wikipedia_url);
+    expect(screen.getByText('3 games have “Super Mario” in the title, oldest console first.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Game Boy' })).toHaveAttribute('href', '/consoles/gb');
+    expect(screen.getByRole('link', { name: /Super Mario Land 2/ })).toHaveAttribute('href', '/consoles/gb/games/super-mario-land-2');
+  });
+
+  it('says when no game matches yet', async () => {
+    mockFetch({ ...signedIn, 'GET /api/series/metroid': { ...mario, slug: 'metroid', name: 'Metroid', games_total: 0, games_shown: 0, consoles: [] } });
+    renderAt('/series/metroid');
+    expect(await screen.findByText('No game has “Metroid” in its title yet.')).toBeInTheDocument();
+  });
+
+  it('says when there is no such series', async () => {
+    mockFetch({ ...signedIn, 'GET /api/series/nope': () => reply(404, { detail: 'No such series.' }) });
+    renderAt('/series/nope');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No such series.');
+  });
+});
+
+describe('Home search', () => {
+  it('sends a search from the front hall to the search page', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/search?q=zelda': { q: 'zelda', consoles: [], companies: [], series: [], games: [], games_total: 0 },
+    });
+    renderAt('/');
+    const user = userEvent.setup();
+    const form = await screen.findByRole('search');
+    await user.type(within(form).getByRole('searchbox', { name: 'Search The Vault' }), 'zelda');
+    await user.click(within(form).getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('Nothing found for “zelda”.')).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Search The Vault' })).toHaveValue('zelda');
+  });
+});
+
+describe('Owned and wanted', () => {
+  const nesPage = {
+    slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES', kind: 'home', generation: 3,
+    media: 'Cartridge', maker: { name: 'Nintendo', slug: 'nintendo' }, released: '1983-07-15', releases: [],
+    discontinued: null, end_status: 'ended', units_sold: null, intro: null, wikipedia_url: null, picture: null,
+    before: null, after: null, same_maker: [],
+    games: { all: 688, na: 688, eu: 200, jp: 400, unlicensed: 0 },
+  };
+  const none = { mark: null, server: null, owned: false, wanted: false };
+  const mega = { slug: 'mega-man', title: 'Mega Man', regions: ['na', 'eu', 'jp'], unlicensed: false, versions: 3, ...none, server: 'owned', owned: true };
+  const zelda = { slug: 'the-legend-of-zelda', title: 'The Legend of Zelda', regions: ['na', 'jp'], unlicensed: false, versions: 2, ...none, mark: 'want', wanted: true };
+  const smb = { slug: 'super-mario-bros', title: 'Super Mario Bros.', regions: ['na'], unlicensed: false, versions: 2, ...none, server: 'owned' };
+  const page = (games, total, mine) => ({
+    console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' },
+    total, offset: 0, limit: 100, letters: { L: 1, M: 1, S: 1 }, counts: nesPage.games, mine, games,
+  });
+  const mine = { all: 412, na: 400, eu: 12, jp: 30 };
+
+  it('tags each game and filters to yours, the missing ones or your wishlist', async () => {
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes': nesPage,
+      'GET /api/consoles/nes/games?region=all': page([zelda, mega, smb], 3, mine),
+      'GET /api/consoles/nes/games?region=all&show=mine': page([mega], 412, mine),
+      'GET /api/consoles/nes/games?region=all&show=wanted': page([zelda], 1, mine),
+    });
+    renderAt('/consoles/nes');
+    const user = userEvent.setup();
+    const list = await screen.findByRole('region', { name: 'Games' });
+    const row = (name) => within(list).getByRole('link', { name: new RegExp(name) });
+    await waitFor(() => expect(row('Mega Man')).toBeInTheDocument());
+    expect(within(row('Mega Man')).getByText('Owned')).toHaveAttribute('title', "In the server's library, counted as yours");
+    expect(within(row('The Legend of Zelda')).getByText('Wanted')).toBeInTheDocument();
+    expect(within(row('Super Mario Bros.')).getByText('Server')).toHaveAttribute('title', "In Arcadarr's library on the server");
+    expect(list).toHaveTextContent('You have 412 of 688.');
+
+    await user.click(within(list).getByRole('button', { name: 'Mine' }));
+    expect(await within(list).findByText('412 games')).toBeInTheDocument();
+    await user.click(within(list).getByRole('button', { name: 'Wanted' }));
+    expect(await within(list).findByText('1 game')).toBeInTheDocument();
+    await user.click(within(list).getByRole('button', { name: 'Europe 200' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/consoles/nes/games?region=eu&show=wanted', expect.anything());
+  });
+
+  const megaPage = {
+    slug: 'mega-man', title: 'Mega Man', variant: null,
+    console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' },
+    other_names: [], regions: ['na'], unlicensed: false, listed: true, source: 'No-Intro', versions: [],
+    ...none, server: 'owned', server_games_mine: false,
+  };
+
+  it('lets you mark a game as yours or wanted', async () => {
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/mega-man': megaPage,
+      'PUT /api/consoles/nes/games/mega-man/mark': (init) => {
+        const { mark } = JSON.parse(init.body);
+        return reply(200, { mark, server: 'owned', owned: mark === 'own', wanted: mark === 'want' });
+      },
+    });
+    renderAt('/consoles/nes/games/mega-man');
+    const user = userEvent.setup();
+    const own = await screen.findByRole('button', { name: 'I own this' });
+    const want = screen.getByRole('button', { name: 'I want this' });
+    expect(screen.getByText("It's on the server, in Arcadarr's library.")).toBeInTheDocument();
+    expect(own).toHaveAttribute('aria-pressed', 'false');
+    await user.click(own);
+    await waitFor(() => expect(own).toHaveAttribute('aria-pressed', 'true'));
+    await user.click(want);
+    await waitFor(() => expect(want).toHaveAttribute('aria-pressed', 'true'));
+    expect(own).toHaveAttribute('aria-pressed', 'false');
+    await user.click(want);
+    await waitFor(() => expect(want).toHaveAttribute('aria-pressed', 'false'));
+    const bodies = fetchMock.mock.calls.filter(([, i]) => i && i.method === 'PUT').map(([, i]) => JSON.parse(i.body).mark);
+    expect(bodies).toEqual(['own', 'want', null]);
+  });
+
+  it('says when the server library counts as yours', async () => {
+    mockFetch({ ...signedIn, 'GET /api/consoles/nes/games/mega-man': { ...megaPage, owned: true, server_games_mine: true } });
+    renderAt('/consoles/nes/games/mega-man');
+    expect(await screen.findByText("It's in the server's library, which counts as yours.")).toBeInTheDocument();
+  });
+
+  it('lists your games and your wishlist, console by console', async () => {
+    const nes = { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' };
+    const ps1 = { slug: 'ps1', name: 'PlayStation', short_name: 'PS1' };
+    const owned = {
+      list: 'own', console: null, total: 2, offset: 0, limit: 100, server_games_mine: true,
+      consoles: [{ ...nes, count: 1 }, { ...ps1, count: 1 }],
+      games: [
+        { slug: 'mega-man', title: 'Mega Man', variant: null, console: nes, regions: ['na'], ...none, server: 'owned', owned: true },
+        { slug: 'final-fantasy-vii', title: 'Final Fantasy VII', variant: null, console: ps1, regions: ['na', 'jp'], ...none, mark: 'own', owned: true },
+      ],
+    };
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/me/games?list=own': owned,
+      'GET /api/me/games?list=own&console=ps1': { ...owned, console: 'ps1', total: 1, games: [owned.games[1]] },
+      'GET /api/me/games?list=want': { ...owned, list: 'want', total: 0, consoles: [], games: [] },
+    });
+    renderAt('/mine');
+    const user = userEvent.setup();
+    expect(await screen.findByRole('heading', { name: 'My games' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Final Fantasy VII/ })).toHaveAttribute('href', '/consoles/ps1/games/final-fantasy-vii');
+    expect(screen.getByText(/count as yours/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All 2' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'PS1 1' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Mega Man/ })).not.toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledWith('/api/me/games?list=own&console=ps1', expect.anything());
+    await user.click(screen.getByRole('button', { name: 'Wanted' }));
+    expect(await screen.findByText('Nothing here yet. Open a game and press “I want this”.')).toBeInTheDocument();
+  });
+
+  it('turns counting the server games as yours on and off', async () => {
+    let mineNow = false;
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': () => reply(200, { setup_needed: false, user: { ...kid, server_games_mine: mineNow } }),
+      'PUT /api/me/server-games': (init) => {
+        mineNow = JSON.parse(init.body).mine;
+        return reply(200, { ...kid, server_games_mine: mineNow });
+      },
+    });
+    renderAt('/account');
+    const user = userEvent.setup();
+    const box = await screen.findByRole('checkbox', { name: "Count the games in the server's library as mine" });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await waitFor(() => expect(box).toBeChecked());
+    expect(fetchMock).toHaveBeenCalledWith('/api/me/server-games', expect.objectContaining({ method: 'PUT' }));
+    expect(screen.getByRole('heading', { name: 'Change my password' })).toBeInTheDocument();
+  });
+
+  it('is in the menus', async () => {
+    mockFetch(signedIn);
+    renderAt('/');
+    const main = await screen.findByRole('navigation', { name: 'Main' });
+    expect(within(main).getByRole('link', { name: 'My games' })).toHaveAttribute('href', '/mine');
+    expect(within(main).getByRole('link', { name: 'My account' })).toHaveAttribute('href', '/account');
+  });
+});
+
+describe('Asking Requestarr', () => {
+  const none = { mark: null, server: null, owned: false, wanted: false, request: null };
+  const zeldaPage = {
+    slug: 'the-legend-of-zelda', title: 'The Legend of Zelda', variant: null,
+    console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' },
+    other_names: [], regions: ['na'], unlicensed: false, listed: true, source: 'No-Intro', versions: [],
+    ...none, server_games_mine: true,
+  };
+
+  it('shows how the request stands after "I want this"', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/the-legend-of-zelda': zeldaPage,
+      'PUT /api/consoles/nes/games/the-legend-of-zelda/mark': () =>
+        reply(200, { ...none, mark: 'want', wanted: true, request: { status: 'pending', note: null } }),
+    });
+    renderAt('/consoles/nes/games/the-legend-of-zelda');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'I want this' }));
+    expect(await screen.findByText('Asked for in Requestarr. Waiting for approval.')).toBeInTheDocument();
+  });
+
+  it('gives Requestarr\'s reasons', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/the-legend-of-zelda': {
+        ...zeldaPage, mark: 'want', wanted: true, request: { status: 'declined', note: 'We have the Japanese one.' },
+      },
+      'GET /api/consoles/nes/games/mega-man': {
+        ...zeldaPage, slug: 'mega-man', title: 'Mega Man', mark: 'want', wanted: true,
+        request: { status: null, note: "You've reached your limit of 5 games a week." },
+      },
+    });
+    renderAt('/consoles/nes/games/the-legend-of-zelda');
+    expect(await screen.findByText('Requestarr declined it: We have the Japanese one.')).toBeInTheDocument();
+    cleanup();
+    renderAt('/consoles/nes/games/mega-man');
+    expect(await screen.findByText("You've reached your limit of 5 games a week.")).toBeInTheDocument();
+  });
+
+  it('tags wanted games with their request in My games', async () => {
+    const nes = { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' };
+    mockFetch({
+      ...signedIn,
+      'GET /api/me/games?list=own': { list: 'own', console: null, total: 0, offset: 0, limit: 100, server_games_mine: false, consoles: [], games: [] },
+    });
+    renderAt('/mine');
+    const user = userEvent.setup();
+    await screen.findByText(/Nothing here yet/);
+    mockFetch({
+      ...signedIn,
+      'GET /api/me/games?list=want': {
+        list: 'want', console: null, total: 1, offset: 0, limit: 100, server_games_mine: false,
+        consoles: [{ ...nes, count: 1 }],
+        games: [{ slug: 'the-legend-of-zelda', title: 'The Legend of Zelda', variant: null, console: nes, regions: ['na'], ...none, mark: 'want', wanted: true, request: { status: 'approved', note: null } }],
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Wanted' }));
+    const row = await screen.findByRole('link', { name: /The Legend of Zelda/ });
+    expect(within(row).getByText('Approved')).toHaveAttribute('title', 'Requestarr approved it. Arcadarr will look for it.');
+    expect(within(row).getByText('Wanted')).toBeInTheDocument();
+  });
+});

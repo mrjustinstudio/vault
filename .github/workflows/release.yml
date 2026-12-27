@@ -1,0 +1,149 @@
+name: release
+
+# A version tag (v0.9.0) builds the Docker image for amd64 and arm64 and
+# publishes it as ghcr.io/<owner>/vault:<tag> and :latest. Nothing is
+# published unless the tag matches the version in the code, the tagged
+# commit is on main, and every test passes on it. It needs nothing but the
+# repository's own GITHUB_TOKEN.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # ---------- The tag matches the version in the code ----------
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: The tagged commit is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${GITHUB_SHA}" FETCH_HEAD
+      - name: Tag and version agree
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml)
+          web=$(node -p "require('./frontend/package.json').version")
+          echo "Tag ${GITHUB_REF_NAME}, server ${version}, web app ${web}"
+          test "${GITHUB_REF_NAME}" = "v${version}"
+          test "${web}" = "${version}"
+      - name: Image name
+        id: name
+        # Image names must be lower case; owners can have capitals.
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vault" >> "$GITHUB_OUTPUT"
+
+  # ---------- The same checks as every push, on the tagged commit ----------
+  backend:
+    name: Backend (ruff + pytest)
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+      - name: Ruff
+        working-directory: backend
+        run: |
+          ruff check thevault tests
+          ruff format --check thevault tests
+      - name: Pytest
+        working-directory: backend
+        run: pytest -q
+
+  frontend:
+    name: Frontend (eslint + vitest)
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install (the versions in package-lock.json)
+        working-directory: frontend
+        run: npm install
+      - name: ESLint
+        working-directory: frontend
+        run: npm run lint
+      - name: Vitest
+        working-directory: frontend
+        run: npm test
+
+  # ---------- Docker (per-arch) ----------
+  docker:
+    needs: [check, backend, frontend]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          push: true
+          provenance: false
+          tags: |
+            ${{ needs.check.outputs.image }}:${{ github.ref_name }}-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
+          labels: |
+            org.opencontainers.image.title=The Vault
+            org.opencontainers.image.description=A reference site for video games and consoles, hosted at home
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.licenses=GPL-3.0-or-later
+
+  # ---------- Multi-arch manifest fan-in ----------
+  manifest:
+    needs: [check, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create multi-arch manifest
+        env:
+          IMAGE: ${{ needs.check.outputs.image }}
+        run: |
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${GITHUB_REF_NAME}" \
+            --tag "${IMAGE}:latest" \
+            "${IMAGE}:${GITHUB_REF_NAME}-amd64" \
+            "${IMAGE}:${GITHUB_REF_NAME}-arm64"
+      - name: Show it
+        env:
+          IMAGE: ${{ needs.check.outputs.image }}
+        run: docker buildx imagetools inspect "${IMAGE}:${GITHUB_REF_NAME}"

@@ -1,0 +1,21 @@
+name: Idea or feature request
+description: Something The Vault could do, or do better.
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would it help with?
+      description: The problem or wish, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What could The Vault do?
+      description: How you picture it working. Screenshots or examples from other sites help.
+  - type: textarea
+    id: else
+    attributes:
+      label: Anything else
+      description: Workarounds you use now, or sources and apps it touches (IGDB, Arcadarr, Requestarr ...).
