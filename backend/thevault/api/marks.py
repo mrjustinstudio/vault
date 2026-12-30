@@ -5,6 +5,10 @@ A game counts as owned by someone when they marked it so, or when it is on
 the server and their profile counts the server's games as theirs (the
 admin's does unless they turn it off). Marks are private to each profile.
 
+An "own" mark can say how: the cartridge or disc ("shelf") or a file. A
+game on the server is a third thing again: having the file doesn't mean
+having the cartridge someone is holding in a shop.
+
 "I want this" also asks Requestarr for the game when Requestarr is set up
 (services/requesting.py); un-ticking it takes back a request still waiting.
 
@@ -24,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import current_user
 from ..db import get_session
-from ..models import MARK_OWN, MARK_WANT, SERVER_OWNED, Console, Game, Mark, Play, ServerGame, User
+from ..models import FORMS, MARK_OWN, MARK_WANT, SERVER_OWNED, Console, Game, Mark, Play, ServerGame, User
 from ..services import requesting
 from ..words import tr
 from .common import user_out
@@ -88,7 +92,6 @@ def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = Fals
     }
     if refresh and requesting.refresh(user, [m for m in rows.values() if m.status == MARK_WANT]):
         db.commit()
-    marks = {gid: m.status for gid, m in rows.items()}
     plays = {
         p.game_id: p
         for p in db.scalars(select(Play).where(Play.user_id == user.id, Play.game_id.in_(game_ids)))
@@ -100,10 +103,13 @@ def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = Fals
     )
     out = {}
     for gid in game_ids:
-        mark, status = marks.get(gid), server.get(gid)
+        row, status = rows.get(gid), server.get(gid)
+        mark = row.status if row else None
         owned = mark == MARK_OWN or (status == SERVER_OWNED and user.counts_server_games)
         out[gid] = {
             "mark": mark,
+            # How they have it, for "own": "shelf", "file" or null (not said).
+            "form": row.form if row and mark == MARK_OWN else None,
             "server": status,
             "owned": owned,
             "wanted": mark == MARK_WANT and not owned,
@@ -115,6 +121,9 @@ def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = Fals
 
 class MarkIn(BaseModel):
     mark: Literal["own", "want"] | None
+    # For "own": the cartridge or disc, or a file. Left out, an "own" that
+    # stays "own" keeps what it said; null says nothing.
+    form: Literal["shelf", "file"] | None = None
 
 
 def _game(db: Session, slug: str, game_slug: str) -> tuple[Game, Console]:
@@ -149,7 +158,14 @@ def set_mark(
         row = Mark(user_id=user.id, game_id=g.id, status=body.mark)
         db.add(row)
     else:
+        if row.status != body.mark:
+            row.form = None
         row.status = body.mark
+    if row is not None:
+        if row.status != MARK_OWN:
+            row.form = None
+        elif "form" in body.model_fields_set:
+            row.form = body.form if body.form in FORMS else None
     # Ask Requestarr once; a press after a failed try asks again.
     if row is not None and row.status == MARK_WANT and row.request_id is None and requesting.configured():
         requesting.ask(db, user, row, g, c)

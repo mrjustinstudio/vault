@@ -3,6 +3,28 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
+## Unreleased
+
+- I own this asks once how you have the game: On the shelf (the cartridge or disc) or A file,
+  or Don't say. The answer is remembered on that device for the next game, and can be changed on
+  the game page with one tap. Owning a game on the shelf and having its file on the server stay
+  two separate things.
+- Bring my games: a list from another app (RomM, Playnite) comes in as files, unless its own
+  form column says otherwise; The Vault's own CSV has a new `form` column (shelf, file or
+  empty), which Export my list writes and the import reads. An own you set here without saying
+  how takes the file's answer; one that says differently keeps yours. Export my data has it too.
+- Behind the scenes, for the game filters coming next: each matched game's year, release days,
+  scores, players, genres, themes and game modes are kept in two plain tables, worked out from
+  the IGDB details The Vault already has. They fill by themselves at the first start after the
+  update (a few seconds), and again after each IGDB reading. What IGDB doesn't say stays unknown
+  and is never counted as "no".
+- Database schema 6 (forward only; a backup is made first).
+- The API description (docs/openapi.json and `/openapi.json`) marks each operation only an
+  admin may use as `x-admin-only`; it answers 403 to anyone else.
+- New quality checks on GitHub (`.github/workflows/quality.yml`): secrets in the history, code
+  patterns, the image's parts, who each route answers, odd input to every route, OWASP ZAP,
+  browser journeys with accessibility checks in light, dark and phone size, and Lighthouse.
+
 ## 0.10.0-beta.1 (2026-12-30): second public beta
 
 - A server running a beta is told when its full release, or a newer one, is out.

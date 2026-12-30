@@ -22,9 +22,9 @@ export function leftOverCsv(rows) {
     if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines = [['line', 'platform', 'name', 'variant', 'mark', 'play_status', 'why']];
+  const lines = [['line', 'platform', 'name', 'variant', 'mark', 'form', 'play_status', 'why']];
   for (const r of rows) {
-    lines.push([r.line, r.platform, r.name, r.variant, r.mark, r.play ?? r.said, REASONS[r.reason] || '']);
+    lines.push([r.line, r.platform, r.name, r.variant, r.mark, r.form, r.play ?? r.said, REASONS[r.reason] || '']);
   }
   return '\ufeff' + lines.map((l) => l.map(cell).join(',')).join('\r\n') + '\r\n';
 }

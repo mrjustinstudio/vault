@@ -46,8 +46,17 @@ log = logging.getLogger(__name__)
 
 DB_NAME = "vault.db"
 MANIFEST = "backup.json"
-# Rebuilt by the next readings of the game lists and IGDB.
-LEAVE_OUT = ("game_versions", "igdb_images", "igdb_matches", "igdb_related", "igdb_games")
+# Rebuilt by the next readings of the game lists and IGDB (the game filters'
+# facts and tags come from IGDB's details, so they go with them).
+LEAVE_OUT = (
+    "game_versions",
+    "igdb_images",
+    "igdb_matches",
+    "igdb_related",
+    "game_facts",
+    "game_tags",
+    "igdb_games",
+)
 KINDS = {
     "scheduled": keep("Daily"),
     "manual": keep("Made by hand"),

@@ -79,12 +79,23 @@ def save(c, rows: list[dict], choose: dict[int, int] | None = None):
                 {
                     "game_id": gid,
                     "mark": r["mark"],
+                    "form": r["form"],
                     "play": r["play"],
                     "started_on": r["started_on"],
                     "finished_on": r["finished_on"],
                 }
             )
     return c.post("/api/me/import/save", json={"items": items})
+
+
+def forms(user_name: str) -> dict:
+    """Each owned game's shelf or file, by slug."""
+    with SessionLocal() as db:
+        u = db.query(models.User).filter_by(username=user_name).one()
+        return {
+            db.get(models.Game, m.game_id).slug: m.form
+            for m in db.query(models.Mark).filter_by(user_id=u.id, status="own")
+        }
 
 
 def mine(user_name: str) -> dict:
@@ -110,7 +121,7 @@ def test_the_example_file_matches_and_saves_on_my_profile(admin_client, monkeypa
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/csv")
     assert "attachment" in r.headers["content-disposition"]
-    assert r.text.startswith("\ufeffplatform,name,variant,mark,play_status,started_on,finished_on\r\n")
+    assert r.text.startswith("\ufeffplatform,name,variant,mark,play_status,started_on,finished_on,form\r\n")
 
     p = preview(admin_client, r.text)
     assert p.status_code == 200
@@ -128,6 +139,8 @@ def test_the_example_file_matches_and_saves_on_my_profile(admin_client, monkeypa
         "marks": {"smb": "own", "zelda": "own", "sonic": "own", "ff7": "want"},
         "plays": {"smb": "finished", "zelda": "playing", "tetris": "finished"},
     }
+    # The file says how for two of them; the third doesn't say.
+    assert forms("Boss") == {"smb": "shelf", "zelda": None, "sonic": "file"}
     with SessionLocal() as db:
         smb = db.query(models.Play).join(models.Game).filter(models.Game.slug == "smb").one()
         assert smb.finished_on.isoformat() == "1999-12-25"
@@ -151,6 +164,8 @@ def test_a_list_from_another_app_is_owned_games(admin_client):
         "Super Mario Bros.;NES;Some status I made up;False\n"
     )
     rows = preview(admin_client, text).json()["rows"]
+    # Another app's list is the game files the person has.
+    assert {r["form"] for r in rows} == {"file"}
     states = [(r["name"], r["state"], r["reason"], r["mark"], r["play"]) for r in rows]
     assert states == [
         ("Final Fantasy VII", "matched", None, "own", "finished"),
@@ -231,7 +246,7 @@ def test_importing_twice_makes_no_doubles_and_keeps_what_i_set(admin_client):
 
 def test_my_list_exports_as_csv_and_reads_back(admin_client):
     add_games()
-    admin_client.put("/api/consoles/nes/games/deadly/mark", json={"mark": "own"})
+    admin_client.put("/api/consoles/nes/games/deadly/mark", json={"mark": "own", "form": "shelf"})
     admin_client.put("/api/consoles/gb/games/pinball-2/mark", json={"mark": "want"})
     admin_client.put(
         "/api/consoles/gb/games/tetris/play",
@@ -242,15 +257,49 @@ def test_my_list_exports_as_csv_and_reads_back(admin_client):
     rows = list(csv.reader(io.StringIO(r.text.lstrip("\ufeff"))))
     assert rows[0] == list(importing.COLUMNS)
     # A name that starts like a formula is written so a spreadsheet won't run it.
-    assert ["Nintendo Entertainment System", "'=Deadly Towers", "", "own", "", "", ""] in rows
-    assert ["Game Boy", "Tetris", "", "", "finished", "2020-01-02", "2020-02-03"] in rows
-    assert ["Game Boy", "Pinball", "Rev 2", "want", "", "", ""] in rows
+    assert ["Nintendo Entertainment System", "'=Deadly Towers", "", "own", "", "", "", "shelf"] in rows
+    assert ["Game Boy", "Tetris", "", "", "finished", "2020-01-02", "2020-02-03", ""] in rows
+    assert ["Game Boy", "Pinball", "Rev 2", "want", "", "", "", ""] in rows
 
     back = preview(admin_client, r.text).json()
     assert back["counts"]["matched"] == 3
     assert {r["name"] for r in back["rows"]} == {"=Deadly Towers", "Tetris", "Pinball"}
     done = save(admin_client, back["rows"]).json()
     assert (done["saved"], done["same"], done["kept"]) == (0, 3, 0)
+    assert forms("Boss") == {"deadly": "shelf"}
+
+
+def test_a_list_without_a_mark_column_can_still_say_shelf(admin_client):
+    add_games()
+    text = "name,platform,format\nSuper Mario Bros.,NES,cartridge\nTetris,Game Boy,\n"
+    rows = preview(admin_client, text).json()["rows"]
+    # Its own column wins; an empty cell is a file, as for any other app's list.
+    assert [(r["mark"], r["form"]) for r in rows] == [("own", "shelf"), ("own", "file")]
+
+
+def test_shelf_or_file_comes_in_where_mine_doesnt_say(admin_client):
+    add_games()
+    admin_client.put("/api/consoles/nes/games/deadly/mark", json={"mark": "own"})
+    admin_client.put("/api/consoles/snes/games/zelda/mark", json={"mark": "own", "form": "file"})
+    text = (
+        "platform,name,mark,form\n"
+        "NES,=Deadly Towers,own,cartridge\n"
+        'SNES,"Legend of Zelda, The - A Link to the Past",own,shelf\n'
+        "NES,Super Mario Bros.,own,something else\n"
+        "PlayStation,Final Fantasy VII,want,shelf\n"
+    )
+    rows = preview(admin_client, text).json()["rows"]
+    assert [(r["state"], r["form"]) for r in rows] == [
+        ("matched", "shelf"),
+        ("matched", "shelf"),
+        # A word it doesn't know says nothing; a want has no shelf.
+        ("matched", None),
+        ("matched", None),
+    ]
+    done = save(admin_client, rows).json()
+    # Deadly Towers gets the shelf it didn't say; Zelda keeps the person's own "file".
+    assert (done["saved"], done["kept"]) == (3, 1)
+    assert forms("Boss") == {"deadly": "shelf", "zelda": "file", "smb": None}
 
 
 def test_files_it_cant_read_say_why(admin_client, monkeypatch):

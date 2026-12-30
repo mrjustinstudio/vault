@@ -46,9 +46,9 @@ GAMES = [
         aggregated_rating_count=4,
         rating=77.2,
         rating_count=210,
-        first_release_date=567648000,
+        first_release_date=566697600,
         release_dates=[
-            {"id": 1, "date": 567648000, "human": "Dec 17, 1987", "platform": 18, "region": 5},
+            {"id": 1, "date": 566697600, "human": "Dec 17, 1987", "platform": 18, "region": 5},
             {"id": 2, "date": 568080000, "human": "Dec 1987", "platform": 18, "region": 2},
             {"id": 3, "date": 1300000000, "human": "Mar 13, 2011", "platform": 6, "region": 8},
         ],

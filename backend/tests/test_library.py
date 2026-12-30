@@ -169,6 +169,7 @@ def test_own_and_want_marks(app, admin_client, arcadarr):
     assert r.status_code == 200
     assert r.json() == {
         "mark": "own",
+        "form": None,
         "server": None,
         "owned": True,
         "wanted": False,
@@ -177,6 +178,7 @@ def test_own_and_want_marks(app, admin_client, arcadarr):
     }
     assert kid.put("/api/consoles/nes/games/the-legend-of-zelda/mark", json={"mark": "want"}).json() == {
         "mark": "want",
+        "form": None,
         "server": "wanted",
         "owned": False,
         "wanted": True,

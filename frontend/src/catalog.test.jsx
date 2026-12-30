@@ -692,6 +692,7 @@ describe('Owned and wanted', () => {
   };
 
   it('lets you mark a game as yours or wanted', async () => {
+    localStorage.setItem('vault-own-form', 'none');
     const fetchMock = mockFetch({
       ...signedIn,
       'GET /api/consoles/nes/games/mega-man': megaPage,
@@ -715,6 +716,69 @@ describe('Owned and wanted', () => {
     await waitFor(() => expect(want).toHaveAttribute('aria-pressed', 'false'));
     const bodies = fetchMock.mock.calls.filter(([, i]) => i && i.method === 'PUT').map(([, i]) => JSON.parse(i.body).mark);
     expect(bodies).toEqual(['own', 'want', null]);
+  });
+
+  it('asks once whether it is on the shelf or a file, then remembers', async () => {
+    localStorage.removeItem('vault-own-form');
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/mega-man': megaPage,
+      'PUT /api/consoles/nes/games/mega-man/mark': (init) => {
+        const { mark, form } = JSON.parse(init.body);
+        return reply(200, { mark, form: mark === 'own' ? form : null, server: 'owned', owned: mark === 'own', wanted: mark === 'want' });
+      },
+    });
+    const { unmount } = renderAt('/consoles/nes/games/mega-man');
+    const user = userEvent.setup();
+    const own = await screen.findByRole('button', { name: 'I own this' });
+    await user.click(own);
+    // Nothing is sent until the question is answered.
+    const ask = screen.getByRole('group', { name: 'How do you have it?' });
+    expect(fetchMock.mock.calls.some(([, i]) => i && i.method === 'PUT')).toBe(false);
+    await user.click(within(ask).getByRole('button', { name: 'On the shelf' }));
+    await waitFor(() => expect(own).toHaveAttribute('aria-pressed', 'true'));
+    const how = screen.getByRole('group', { name: 'How you have it' });
+    expect(within(how).getByRole('button', { name: 'On the shelf' })).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem('vault-own-form')).toBe('shelf');
+    // Changing it is a tap, and becomes the next answer.
+    await user.click(within(how).getByRole('button', { name: 'A file' }));
+    await waitFor(() => expect(within(how).getByRole('button', { name: 'A file' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(localStorage.getItem('vault-own-form')).toBe('file');
+    await user.click(own);
+    await waitFor(() => expect(own).toHaveAttribute('aria-pressed', 'false'));
+    expect(screen.queryByRole('group', { name: 'How you have it' })).not.toBeInTheDocument();
+
+    // The next game isn't asked: the last answer goes with it.
+    unmount();
+    renderAt('/consoles/nes/games/mega-man');
+    const again = await screen.findByRole('button', { name: 'I own this' });
+    await user.click(again);
+    await waitFor(() => expect(again).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.queryByRole('group', { name: 'How do you have it?' })).not.toBeInTheDocument();
+    const bodies = fetchMock.mock.calls.filter(([, i]) => i && i.method === 'PUT').map(([, i]) => JSON.parse(i.body));
+    expect(bodies).toEqual([
+      { mark: 'own', form: 'shelf' },
+      { mark: 'own', form: 'file' },
+      { mark: null },
+      { mark: 'own', form: 'file' },
+    ]);
+  });
+
+  it("Don't say marks it with nothing said, and isn't asked again", async () => {
+    localStorage.removeItem('vault-own-form');
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/mega-man': megaPage,
+      'PUT /api/consoles/nes/games/mega-man/mark': (init) => reply(200, { ...JSON.parse(init.body), server: 'owned', owned: true, wanted: false }),
+    });
+    renderAt('/consoles/nes/games/mega-man');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'I own this' }));
+    await user.click(screen.getByRole('button', { name: "Don't say" }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'I own this' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(localStorage.getItem('vault-own-form')).toBe('none');
+    const put = fetchMock.mock.calls.find(([, i]) => i && i.method === 'PUT');
+    expect(JSON.parse(put[1].body)).toEqual({ mark: 'own', form: null });
   });
 
   it('keeps a play status with its days, apart from own and want', async () => {

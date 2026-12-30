@@ -279,6 +279,7 @@ def test_console_game_list(admin_client, lists):
         "cover": None,
         "poster": None,
         "mark": None,
+        "form": None,
         "server": None,
         "owned": False,
         "wanted": False,

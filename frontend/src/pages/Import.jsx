@@ -4,6 +4,7 @@ import { api, apiUpload } from '../api.js';
 import { withBase } from '../base.js';
 import { N, labels, t, tp } from '../i18n.js';
 import { REASONS, leftOverCsv } from '../importcsv.js';
+import { FORM_LABEL } from '../ownform.js';
 
 // Bring games over from a CSV file: read
 // the file, show what each row matched, let the person choose where a row
@@ -21,7 +22,8 @@ function gameLabel(g) {
 }
 
 function what(row) {
-  return [row.mark && MARKS[row.mark], row.play && PLAYS[row.play]].filter(Boolean).join(' · ');
+  const form = row.mark === 'own' && row.form && FORM_LABEL[row.form];
+  return [row.mark && MARKS[row.mark], form, row.play && PLAYS[row.play]].filter(Boolean).join(' · ');
 }
 
 function saveLeftOver(rows) {
@@ -91,6 +93,7 @@ export default function Import() {
     ].map(({ row, game_id }) => ({
       game_id,
       mark: row.mark,
+      form: row.form,
       play: row.play,
       started_on: row.started_on,
       finished_on: row.finished_on,

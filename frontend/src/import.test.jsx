@@ -49,6 +49,7 @@ const row = (line, extra) => ({
   name: 'Tetris',
   variant: null,
   mark: 'own',
+  form: null,
   play: null,
   started_on: null,
   finished_on: null,
@@ -111,9 +112,9 @@ describe('Bring my games', () => {
     expect(screen.getByText('1 was already on your list as the file says.')).toBeInTheDocument();
     const call = fetchMock.mock.calls.find(([u]) => u === '/api/me/import/save');
     expect(JSON.parse(call[1].body).items).toEqual([
-      { game_id: 1, mark: 'own', play: 'finished', started_on: '2020-01-02', finished_on: '2020-02-03' },
-      { game_id: 2, mark: 'own', play: null, started_on: null, finished_on: null },
-      { game_id: 4, mark: 'own', play: null, started_on: null, finished_on: null },
+      { game_id: 1, mark: 'own', form: null, play: 'finished', started_on: '2020-01-02', finished_on: '2020-02-03' },
+      { game_id: 2, mark: 'own', form: null, play: null, started_on: null, finished_on: null },
+      { game_id: 4, mark: 'own', form: null, play: null, started_on: null, finished_on: null },
     ]);
     expect(screen.getByRole('link', { name: 'Open My games' })).toHaveAttribute('href', '/mine');
   });
@@ -131,13 +132,18 @@ describe('Bring my games', () => {
 
   it('the saved list keeps the play status a game came without', () => {
     const text = leftOverCsv([row(3, { name: 'Kirby', reason: 'no_status', said: 'On Hold' })]);
-    expect(text).toContain('3,Game Boy,Kirby,,own,On Hold,"None of The Vault\'s play statuses fits this one');
+    expect(text).toContain('3,Game Boy,Kirby,,own,,On Hold,"None of The Vault\'s play statuses fits this one');
+  });
+
+  it('the saved list keeps whether a game is on the shelf or a file', () => {
+    const text = leftOverCsv([row(4, { name: 'Kirby', form: 'shelf', reason: 'play' })]);
+    expect(text).toContain('4,Game Boy,Kirby,,own,shelf,,');
   });
 
   it('the list of what didn’t come across is a CSV a spreadsheet won’t run', () => {
     const text = leftOverCsv([row(7, { name: '=SUM(A1)', platform: 'Game, Boy', state: 'not_found', reason: 'name' })]);
     expect(text).toBe(
-      "\ufeffline,platform,name,variant,mark,play_status,why\r\n7,\"Game, Boy\",'=SUM(A1),,own,,No game on that console has that name.\r\n",
+      "\ufeffline,platform,name,variant,mark,form,play_status,why\r\n7,\"Game, Boy\",'=SUM(A1),,own,,,No game on that console has that name.\r\n",
     );
   });
 });

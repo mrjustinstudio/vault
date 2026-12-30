@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -257,6 +258,10 @@ class Setting(Base):
 MARK_OWN = "own"
 MARK_WANT = "want"
 MARKS = (MARK_OWN, MARK_WANT)
+# How someone has a game they own: the cartridge or disc, or a file.
+FORM_SHELF = "shelf"
+FORM_FILE = "file"
+FORMS = (FORM_SHELF, FORM_FILE)
 
 
 class Mark(Base):
@@ -269,6 +274,8 @@ class Mark(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(8))
+    # For "own": "shelf" (the cartridge or disc) or "file", or empty when not said.
+    form: Mapped[str | None] = mapped_column(String(8), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # For "want": the request made in Requestarr, as it last stood, or why
     # none could be made.
@@ -380,6 +387,53 @@ class Play(Base):
     started_on: Mapped[date | None] = mapped_column(Date, default=None)
     finished_on: Mapped[date | None] = mapped_column(Date, default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class GameFacts(Base):
+    """What the filters ask about one game here, worked out from its IGDB
+    match (services/facts.py): kept apart so a filter is a plain query.
+    Only matched games have a row. Empty means IGDB doesn't say, which is
+    never taken as "no". Rebuilt from igdb_games after each IGDB reading."""
+
+    __tablename__ = "game_facts"
+
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), primary_key=True)
+    console_id: Mapped[int] = mapped_column(ForeignKey("consoles.id", ondelete="CASCADE"), index=True)
+    igdb_id: Mapped[int] = mapped_column(ForeignKey("igdb_games.id", ondelete="CASCADE"), index=True)
+    # The year it first came out on this console (else anywhere), and the
+    # first day on this console, there and in each region, only when IGDB
+    # gives that release to the day (a worldwide release counts for all).
+    year: Mapped[int | None] = mapped_column(Integer, index=True, default=None)
+    released: Mapped[str | None] = mapped_column(String(10), default=None)
+    released_na: Mapped[str | None] = mapped_column(String(10), default=None)
+    released_eu: Mapped[str | None] = mapped_column(String(10), default=None)
+    released_jp: Mapped[str | None] = mapped_column(String(10), default=None)
+    critic_score: Mapped[int | None] = mapped_column(Integer, default=None)
+    critic_count: Mapped[int | None] = mapped_column(Integer, default=None)
+    user_score: Mapped[int | None] = mapped_column(Integer, default=None)
+    user_count: Mapped[int | None] = mapped_column(Integer, default=None)
+    # From IGDB's game modes: one player, more than one, playing together.
+    single: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    multiplayer: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    coop: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # Exact counts in the same room, when IGDB has them for this console.
+    max_players: Mapped[int | None] = mapped_column(Integer, default=None)
+    coop_players: Mapped[int | None] = mapped_column(Integer, default=None)
+
+
+TAG_KINDS = ("genre", "theme", "mode")
+
+
+class GameTag(Base):
+    """One of a game's IGDB genres, themes or game modes, by IGDB's English
+    name (pages put it into the reader's language). Filled with GameFacts."""
+
+    __tablename__ = "game_tags"
+    __table_args__ = (Index("ix_game_tags_kind_name", "kind", "name"),)
+
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
 
 
 class Event(Base):

@@ -20,7 +20,7 @@ from sqlalchemy import select, update
 
 from ..db import SessionLocal
 from ..models import LoadRun, utcnow
-from . import games, igdb, library, reference
+from . import facts, games, igdb, library, reference
 
 log = logging.getLogger(__name__)
 
@@ -191,8 +191,20 @@ def next_check() -> datetime | None:
     return _next_check if schedule_alive() else None
 
 
+def facts_if_stale() -> None:
+    """Fill the filter tables after an upgrade, or after a change to how
+    they are worked out (services/facts.py), taking turns with the loaders."""
+    with _turn:
+        with SessionLocal() as db:
+            facts.ensure(db)
+
+
 def _schedule() -> None:
     global _next_check
+    try:
+        facts_if_stale()
+    except Exception:
+        log.exception("Working out the filter facts failed")
     while True:
         _next_check = utcnow() + timedelta(seconds=CHECK_EVERY_SECONDS)
         if _stop.wait(CHECK_EVERY_SECONDS):

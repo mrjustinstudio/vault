@@ -1,0 +1,277 @@
+name: Quality
+
+# The deeper checks, apart from test.yml's unit tests. Checks only: nothing
+# here changes the app, the repository or a release, so every job can only
+# read the code (contents: read).
+#
+#   gitleaks      no key, password or token anywhere in the history
+#   semgrep       known mistakes in the Python, React, Dockerfile and workflows
+#   trivy         known problems in the image's parts, critical or high, with a fix out
+#   routes        signed out every guarded route says 401, a member every admin route 403
+#   schemathesis  odd and wrong input to every route from docs/openapi.json: never a 500
+#   zap           OWASP ZAP's baseline look at the running site (headers, cookies, leaks)
+#   browser       Playwright journeys in light, dark and at phone size, each page checked with axe
+#   lighthouse    100 for accessibility and best practices and 90 for speed, phone and desktop
+#
+# The last five use a throwaway copy started inside the job from the image
+# the image job builds (.github/scripts/start_copy.sh): an empty data folder,
+# made-up games, two made-up profiles with passwords made for that run, and
+# no way out to the internet, so nothing it's asked to do reaches anyone
+# else's service. The jobs don't depend on each other: one failing never
+# hides another's result.
+#
+# Every action is pinned to a full commit and every tool image to a digest;
+# the npm tools come from quality/package-lock.json and Schemathesis from
+# PyPI at one exact version.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: No secrets in the history (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks over every commit
+        # As this runner's user, so git inside the tool's container trusts the folder.
+        # --redact: a finding shows where it is, never the value.
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --redact --verbose --exit-code 1 --log-opts="--all"
+
+  semgrep:
+    name: Code patterns (Semgrep)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Semgrep's Python, JavaScript, React, Dockerfile and GitHub Actions rules
+        # A finding someone has read and decided is fine carries a
+        # `# nosemgrep: <rule>` comment with the reason above it.
+        run: |
+          docker run --rm --volume "$PWD:/src:ro" --workdir /src \
+            semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
+            semgrep scan --metrics=off --error --disable-version-check \
+              --config p/python --config p/javascript --config p/react \
+              --config p/dockerfile --config p/github-actions
+
+  image:
+    name: Build the image to check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, as a release would
+        run: docker build --tag vault-ci:test .
+      - name: Save it for the other jobs
+        run: docker save vault-ci:test | gzip -1 > vault-image.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vault-image
+          path: vault-image.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          # A re-run of every job makes it again.
+          overwrite: true
+
+  trivy:
+    name: Known problems in the image (Trivy)
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vault-image
+      - name: Trivy, failing on critical or high problems that have a fix
+        run: |
+          gunzip vault-image.tar.gz
+          docker run --rm --volume "$PWD:/work:ro" \
+            ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /work/vault-image.tar --scanners vuln,secret \
+              --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress
+
+  routes:
+    name: Who each route answers (signed out, member, admin)
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vault-image
+      - name: Start a throwaway copy
+        run: bash .github/scripts/start_copy.sh
+      - name: Ask every route signed out and as a member
+        run: python3 .github/scripts/route_guard_check.py
+      - name: The copy's log
+        if: failure()
+        run: docker logs vault 2>&1 | tail -200
+
+  schemathesis:
+    name: Odd input to every route (Schemathesis)
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vault-image
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install Schemathesis
+        run: |
+          python -m venv "$RUNNER_TEMP/st"
+          "$RUNNER_TEMP/st/bin/pip" install --quiet schemathesis==4.36.5
+      - name: Start a throwaway copy
+        run: bash .github/scripts/start_copy.sh
+      - name: Every route, signed in as the admin, must never answer 500
+        # Left out: restart (it would stop the copy), and sign out, delete my
+        # profile and resetting a user's password (on the admin itself it would
+        # end the session the rest of the run uses, and every later answer
+        # would be a quiet 401).
+        run: |
+          "$RUNNER_TEMP/st/bin/st" run docs/openapi.json \
+            --url "$VAULT_URL" \
+            --header "Cookie: vault_session=$VAULT_ADMIN_COOKIE" \
+            --checks not_a_server_error \
+            --exclude-path /api/system/restart \
+            --exclude-path /api/auth/logout \
+            --exclude-path /api/me/delete \
+            --exclude-path '/api/users/{user_id}/password' \
+            --max-examples 25 --workers 1 --seed 20261230 \
+            --suppress-health-check all \
+            --report junit --report-dir "$RUNNER_TEMP/schemathesis"
+      - name: The copy's log
+        if: failure()
+        run: docker logs vault 2>&1 | tail -300
+
+  zap:
+    name: OWASP ZAP baseline
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vault-image
+      - name: Start a throwaway copy
+        run: bash .github/scripts/start_copy.sh
+      - name: ZAP baseline, signed in as the admin
+        # Any warning fails, apart from the notes .github/zap/rules.tsv lists.
+        run: |
+          mkdir -p "$RUNNER_TEMP/zap"
+          cp .github/zap/rules.tsv "$RUNNER_TEMP/zap/"
+          chmod -R a+rwX "$RUNNER_TEMP/zap"
+          docker run --rm --network host --volume "$RUNNER_TEMP/zap:/zap/wrk:rw" \
+            --env ZAP_AUTH_HEADER=Cookie \
+            --env ZAP_AUTH_HEADER_VALUE="vault_session=$VAULT_ADMIN_COOKIE" \
+            --env ZAP_AUTH_HEADER_SITE=127.0.0.1 \
+            ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t "$VAULT_URL/" -c rules.tsv -m 2 -r report.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: zap-report
+          path: ${{ runner.temp }}/zap/report.html
+          retention-days: 14
+          if-no-files-found: ignore
+
+  browser:
+    name: Journeys in a browser, with axe (Playwright)
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vault-image
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+      - name: Install the browser tools (quality/, never the app)
+        working-directory: quality
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Start a throwaway copy with no admin yet
+        run: bash .github/scripts/start_copy.sh --no-people
+      - name: First run, then the journeys in light, dark and at phone size
+        working-directory: quality
+        run: npx playwright test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # Screenshots of what failed; no traces, so nothing typed is kept.
+        if: failure()
+        with:
+          name: playwright-report
+          path: quality/report
+          retention-days: 14
+      - name: The copy's log
+        if: failure()
+        run: docker logs vault 2>&1 | tail -200
+
+  lighthouse:
+    name: Lighthouse (accessibility, best practices, speed)
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vault-image
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+      - name: Install Lighthouse (quality/, never the app)
+        working-directory: quality
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Start a throwaway copy
+        run: bash .github/scripts/start_copy.sh
+      - name: Sign-in page and main screens, phone and desktop
+        working-directory: quality
+        run: node lighthouse.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lighthouse-reports
+          path: quality/lighthouse
+          retention-days: 14
+          if-no-files-found: ignore

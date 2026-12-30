@@ -74,6 +74,7 @@ def _preview(db: Session, user: User, data: bytes) -> dict:
                 "name": r.name,
                 "variant": r.variant or None,
                 "mark": r.mark,
+                "form": r.form,
                 "play": r.play,
                 "said": r.said,
                 "started_on": r.started_on,
@@ -117,6 +118,8 @@ async def preview_import(
 class ImportItem(BaseModel):
     game_id: int
     mark: Literal["own", "want"] | None = None
+    # For "own": the cartridge or disc, or a file; null when the file doesn't say.
+    form: Literal["shelf", "file"] | None = None
     play: Literal["playing", "finished", "backlog", "dropped"] | None = None
     started_on: date | None = None
     finished_on: date | None = None
@@ -154,7 +157,7 @@ def save_import(
         counts = importing.save(
             db,
             user,
-            [importing.Item(i.game_id, i.mark, i.play, i.started_on, i.finished_on) for i in items],
+            [importing.Item(i.game_id, i.mark, i.play, i.started_on, i.finished_on, i.form) for i in items],
         )
     finally:
         backups.RESTORE_LOCK.release()

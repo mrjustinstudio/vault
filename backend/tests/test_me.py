@@ -36,9 +36,9 @@ def test_export_has_only_my_own_data(app, admin_client):
     assert data["app"] == "The Vault"
     assert data["profile"]["user_name"] == "kid" and data["profile"]["display_name"] == "Kiddo"
     assert data["profile"]["role"] == "user" and data["profile"]["last_sign_in"]
-    assert [(m["game"], m["mark"]) for m in data["marks"]] == [
-        ("Metroid", "want"),
-        ("The Legend of Zelda", "own"),
+    assert [(m["game"], m["mark"], m["form"]) for m in data["marks"]] == [
+        ("Metroid", "want", None),
+        ("The Legend of Zelda", "own", None),
     ]
     assert data["plays"] == [
         {

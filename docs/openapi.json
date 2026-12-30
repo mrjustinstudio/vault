@@ -97,6 +97,21 @@
             ],
             "title": "Finished On"
           },
+          "form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shelf",
+                  "file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form"
+          },
           "game_id": {
             "title": "Game Id",
             "type": "integer"
@@ -187,6 +202,21 @@
       },
       "MarkIn": {
         "properties": {
+          "form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shelf",
+                  "file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form"
+          },
           "mark": {
             "anyOf": [
               {
@@ -640,7 +670,7 @@
     }
   },
   "info": {
-    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, or upload and restore backups.",
+    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, or upload and restore backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin.",
     "title": "The Vault",
     "version": "0.10.0-beta.1"
   },
@@ -674,7 +704,8 @@
         "summary": "List Keys",
         "tags": [
           "api keys"
-        ]
+        ],
+        "x-admin-only": true
       },
       "post": {
         "operationId": "make_key_api_api_keys_post",
@@ -723,7 +754,8 @@
         "summary": "Make Key",
         "tags": [
           "api keys"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/api-keys/{key_id}": {
@@ -766,7 +798,8 @@
         "summary": "Revoke Key",
         "tags": [
           "api keys"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/auth/login": {
@@ -982,7 +1015,8 @@
         "summary": "List Backups",
         "tags": [
           "backups"
-        ]
+        ],
+        "x-admin-only": true
       },
       "post": {
         "operationId": "back_up_now_api_backups_post",
@@ -1011,7 +1045,8 @@
         "summary": "Back Up Now",
         "tags": [
           "backups"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/backups/upload": {
@@ -1043,7 +1078,8 @@
         "summary": "Upload Backup",
         "tags": [
           "backups"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/backups/{name}": {
@@ -1086,7 +1122,8 @@
         "summary": "Delete Backup",
         "tags": [
           "backups"
-        ]
+        ],
+        "x-admin-only": true
       },
       "get": {
         "operationId": "download_backup_api_backups__name__get",
@@ -1132,7 +1169,8 @@
         "summary": "Download Backup",
         "tags": [
           "backups"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/backups/{name}/restore": {
@@ -1194,7 +1232,8 @@
         "summary": "Restore Backup",
         "tags": [
           "backups"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/companies/{slug}": {
@@ -1277,7 +1316,8 @@
         "summary": "Read",
         "tags": [
           "connections"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/connections/contact": {
@@ -1328,7 +1368,8 @@
         "summary": "Set Contact",
         "tags": [
           "connections"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/connections/igdb": {
@@ -1359,7 +1400,8 @@
         "summary": "Forget Igdb",
         "tags": [
           "connections"
-        ]
+        ],
+        "x-admin-only": true
       },
       "put": {
         "description": "Check a Twitch app's Client ID and secret with Twitch and IGDB, keep\nthem, and start reading game details.",
@@ -1409,7 +1451,8 @@
         "summary": "Save Igdb",
         "tags": [
           "connections"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/connections/{service}": {
@@ -1465,7 +1508,8 @@
         "summary": "Forget",
         "tags": [
           "connections"
-        ]
+        ],
+        "x-admin-only": true
       },
       "put": {
         "operationId": "check_and_save_api_connections__service__put",
@@ -1529,7 +1573,8 @@
         "summary": "Check And Save",
         "tags": [
           "connections"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/consoles": {
@@ -2052,7 +2097,8 @@
         "summary": "Empty Pictures",
         "tags": [
           "data"
-        ]
+        ],
+        "x-admin-only": true
       },
       "put": {
         "description": "Switch IGDB pictures on or off. Off keeps what's saved; pages just\nstop showing pictures.",
@@ -2102,7 +2148,8 @@
         "summary": "Set Pictures",
         "tags": [
           "data"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/data/requestarr/check": {
@@ -2134,7 +2181,8 @@
         "summary": "Check Requestarr",
         "tags": [
           "data"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/data/status": {
@@ -2165,7 +2213,8 @@
         "summary": "Status",
         "tags": [
           "data"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/data/{source}/refresh": {
@@ -2223,7 +2272,8 @@
         "summary": "Refresh",
         "tags": [
           "data"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/me/delete": {
@@ -2942,7 +2992,8 @@
         "summary": "Write Settings",
         "tags": [
           "settings"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/badge": {
@@ -2974,7 +3025,8 @@
         "summary": "Badge",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/diagnostics": {
@@ -3006,7 +3058,8 @@
         "summary": "Diagnostics",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/events": {
@@ -3096,7 +3149,8 @@
         "summary": "List Events",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/health": {
@@ -3148,7 +3202,8 @@
         "summary": "Clear Logs",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       },
       "get": {
         "operationId": "get_logs_api_system_logs_get",
@@ -3257,7 +3312,8 @@
         "summary": "Get Logs",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/logs/files": {
@@ -3288,7 +3344,8 @@
         "summary": "Get Log Files",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/logs/files/{name}": {
@@ -3336,7 +3393,8 @@
         "summary": "Download Log File",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/overview": {
@@ -3368,7 +3426,8 @@
         "summary": "Overview",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/restart": {
@@ -3400,7 +3459,8 @@
         "summary": "Restart",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/status": {
@@ -3464,7 +3524,8 @@
         "summary": "Update",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/update/check": {
@@ -3496,7 +3557,8 @@
         "summary": "Check Update Now",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/system/updates": {
@@ -3528,7 +3590,8 @@
         "summary": "Update History",
         "tags": [
           "system"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/users": {
@@ -3562,7 +3625,8 @@
         "summary": "List Users",
         "tags": [
           "users"
-        ]
+        ],
+        "x-admin-only": true
       },
       "post": {
         "operationId": "create_user_api_users_post",
@@ -3611,7 +3675,8 @@
         "summary": "Create User",
         "tags": [
           "users"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/users/{user_id}": {
@@ -3654,7 +3719,8 @@
         "summary": "Delete User",
         "tags": [
           "users"
-        ]
+        ],
+        "x-admin-only": true
       },
       "get": {
         "operationId": "get_user_api_users__user_id__get",
@@ -3704,7 +3770,8 @@
         "summary": "Get User",
         "tags": [
           "users"
-        ]
+        ],
+        "x-admin-only": true
       },
       "patch": {
         "operationId": "update_user_api_users__user_id__patch",
@@ -3764,7 +3831,8 @@
         "summary": "Update User",
         "tags": [
           "users"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/users/{user_id}/password": {
@@ -3827,7 +3895,8 @@
         "summary": "Reset Password",
         "tags": [
           "users"
-        ]
+        ],
+        "x-admin-only": true
       }
     },
     "/api/years/{year}": {

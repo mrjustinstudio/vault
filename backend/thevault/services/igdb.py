@@ -37,6 +37,7 @@ from ..models import Console, Game, IgdbGame, IgdbImage, IgdbMatch, IgdbRelated,
 from ..sources import http as net
 from ..sources import igdb as source
 from ..sources.datfiles import sort_title
+from . import facts
 from .reference import picture_dir
 
 log = logging.getLogger(__name__)
@@ -637,6 +638,8 @@ def save_console(
             ],
         )
     console.igdb_platforms = ",".join(str(p) for p in platform_ids) or None
+    db.flush()
+    facts.for_consoles(db, [console])
 
 
 def _drop_unused(db: Session) -> None:

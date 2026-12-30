@@ -449,6 +449,56 @@ def _language_and_events(con: sqlite3.Connection) -> None:
         con.execute(sql)
 
 
+FILTERS = (
+    """CREATE TABLE IF NOT EXISTS game_facts (
+	game_id INTEGER NOT NULL,
+	console_id INTEGER NOT NULL,
+	igdb_id INTEGER NOT NULL,
+	year INTEGER,
+	released VARCHAR(10),
+	released_na VARCHAR(10),
+	released_eu VARCHAR(10),
+	released_jp VARCHAR(10),
+	critic_score INTEGER,
+	critic_count INTEGER,
+	user_score INTEGER,
+	user_count INTEGER,
+	single BOOLEAN,
+	multiplayer BOOLEAN,
+	coop BOOLEAN,
+	max_players INTEGER,
+	coop_players INTEGER,
+	PRIMARY KEY (game_id),
+	FOREIGN KEY(game_id) REFERENCES games (id) ON DELETE CASCADE,
+	FOREIGN KEY(console_id) REFERENCES consoles (id) ON DELETE CASCADE,
+	FOREIGN KEY(igdb_id) REFERENCES igdb_games (id) ON DELETE CASCADE
+)""",
+    "CREATE INDEX IF NOT EXISTS ix_game_facts_console_id ON game_facts (console_id)",
+    "CREATE INDEX IF NOT EXISTS ix_game_facts_igdb_id ON game_facts (igdb_id)",
+    "CREATE INDEX IF NOT EXISTS ix_game_facts_year ON game_facts (year)",
+    """CREATE TABLE IF NOT EXISTS game_tags (
+	game_id INTEGER NOT NULL,
+	kind VARCHAR(8) NOT NULL,
+	name VARCHAR(64) NOT NULL,
+	PRIMARY KEY (game_id, kind, name),
+	FOREIGN KEY(game_id) REFERENCES games (id) ON DELETE CASCADE
+)""",
+    "CREATE INDEX IF NOT EXISTS ix_game_tags_kind_name ON game_tags (kind, name)",
+)
+
+
+def _filters_and_forms(con: sqlite3.Connection) -> None:
+    # The tables the filters read, left empty: the app fills them from the
+    # IGDB details it already has (services/facts.py), so working that out
+    # can change later without a new step here. Marks made before this say
+    # nothing about shelf or file.
+    have = {row[1] for row in con.execute('PRAGMA table_info("marks")')}
+    if "form" not in have:
+        con.execute('ALTER TABLE "marks" ADD COLUMN "form" VARCHAR(8)')
+    for sql in FILTERS:
+        con.execute(sql)
+
+
 # (number, what it does, the step). Append only.
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "the tables of The Vault 0.9.0", _baseline),
@@ -456,6 +506,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (3, "play status per profile", _plays),
     (4, "related games from IGDB", _igdb_related),
     (5, "each person's language and the events list", _language_and_events),
+    (6, "game filters, and owning a game on the shelf or as a file", _filters_and_forms),
 )
 LATEST = MIGRATIONS[-1][0]
 

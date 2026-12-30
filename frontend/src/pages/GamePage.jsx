@@ -5,6 +5,7 @@ import { AREAS, PLAY, formatNumber, formatSize } from '../format.js';
 import { N, labels, t, tp } from '../i18n.js';
 import { useApi } from '../useApi.js';
 import { Waiting } from '../parts.jsx';
+import { FORM_LABEL, formOf, savedForm, storeForm } from '../ownform.js';
 import { pressed } from '../pressed.js';
 import { REQUEST_TAG, requestLines } from '../requests.js';
 import { Cover, IgdbAbout, IgdbFacts } from './GameDetails.jsx';
@@ -37,12 +38,14 @@ function Marks({ console: consoleSlug, game, initial, serverMine }) {
   const [m, setM] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // I own this asks how, the first time on this device.
+  const [asking, setAsking] = useState(false);
 
-  const set = async (mark) => {
+  const set = async (body) => {
     setBusy(true);
     setError(null);
     try {
-      setM(await api(`/consoles/${consoleSlug}/games/${game}/mark`, { method: 'PUT', body: { mark } }));
+      setM(await api(`/consoles/${consoleSlug}/games/${game}/mark`, { method: 'PUT', body }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -54,16 +57,55 @@ function Marks({ console: consoleSlug, game, initial, serverMine }) {
   const line = serverLine(m, serverMine);
   const asked = want ? requestLines(m.request) : [];
 
+  const pressOwn = () => {
+    setAsking(false);
+    if (own) return set({ mark: null });
+    const last = savedForm();
+    if (last === null) return setAsking(true);
+    return set({ mark: 'own', form: formOf(last) });
+  };
+  const answer = (choice) => {
+    storeForm(choice);
+    setAsking(false);
+    set({ mark: 'own', form: formOf(choice) });
+  };
+  // Changing it later is remembered as the last answer too.
+  const change = (form) => {
+    const next = m.form === form ? null : form;
+    storeForm(next || 'none');
+    set({ mark: 'own', form: next });
+  };
+
   return (
     <section aria-label={t('Your collection')} className="card space-y-2">
       <div className="flex flex-wrap gap-2">
-        <button type="button" aria-pressed={own} className={pressed(own)} disabled={busy} onClick={() => set(own ? null : 'own')}>
+        <button type="button" aria-pressed={own} className={pressed(own)} disabled={busy} onClick={pressOwn}>
           {t('I own this')}
         </button>
-        <button type="button" aria-pressed={want} className={pressed(want)} disabled={busy} onClick={() => set(want ? null : 'want')}>
+        <button type="button" aria-pressed={want} className={pressed(want)} disabled={busy} onClick={() => { setAsking(false); set({ mark: want ? null : 'want' }); }}>
           {t('I want this')}
         </button>
       </div>
+      {asking && (
+        <div role="group" aria-label={t('How do you have it?')} className="space-y-2">
+          <p className="text-sm">{t('How do you have it? The Vault remembers your answer for the next game.')}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn" disabled={busy} onClick={() => answer('shelf')}>{FORM_LABEL.shelf}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => answer('file')}>{FORM_LABEL.file}</button>
+            <button type="button" className="btn-quiet" disabled={busy} onClick={() => answer('none')}>{t("Don't say")}</button>
+          </div>
+        </div>
+      )}
+      {own && (
+        <div role="group" aria-label={t('How you have it')} className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted">{t('How you have it:')}</span>
+          {['shelf', 'file'].map((form) => (
+            <button key={form} type="button" aria-pressed={m.form === form} className={pressed(m.form === form)} disabled={busy} onClick={() => change(form)}>
+              {FORM_LABEL[form]}
+            </button>
+          ))}
+        </div>
+      )}
       {line && <p className="text-sm text-muted">{line}</p>}
       {asked.map((text) => (
         <p key={text} role="status" className="text-sm text-teal">

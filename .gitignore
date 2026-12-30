@@ -16,3 +16,10 @@ frontend/dist/
 docker-compose.override.yml
 compose.override.yaml
 LOCAL-NOTES.md
+
+# The quality checks' browser tools and their output (quality/)
+quality/node_modules/
+quality/state/
+quality/results/
+quality/report/
+quality/lighthouse/

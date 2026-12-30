@@ -11,7 +11,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 
 from thevault import privileges
 
-from .conftest import client_for
+from .conftest import client_for, make_user, sign_in
 
 # The only API routes that answer before sign-in.
 OPEN = {
@@ -38,6 +38,31 @@ def test_every_other_api_route_needs_sign_in(app, admin_client):
             url = re.sub(r"\{[^}]+\}", "1", path)
             r = visitor.request(method, url, json={})
             assert r.status_code == 401, f"{method} {path} answered {r.status_code} before sign-in"
+
+
+def test_admin_routes_are_marked_and_refuse_members(app, admin_client):
+    # The API description marks each admin route from the route's own guard; the
+    # quality checks then ask a member for each one on the running image.
+    spec = admin_client.get("/openapi.json").json()
+    ops = [(m, p, op) for p, item in spec["paths"].items() for m, op in item.items()]
+    marked = {(m.upper(), p) for m, p, op in ops if op.get("x-admin-only")}
+    assert {
+        ("GET", "/api/users"),
+        ("POST", "/api/backups/{name}/restore"),
+        ("PUT", "/api/settings"),
+    } <= marked
+    assert ("GET", "/api/consoles") not in marked and ("PUT", "/api/me/language") not in marked
+    make_user(admin_client, "member", "first password 1", must_change_password=False)
+    member = sign_in(app, "member", "first password 1")
+    # Only what's asked: a member's own POSTs (sign out, delete my profile) would end the walk.
+    for method, path, op in ops:
+        url = re.sub(r"\{[^}]+\}", "1", path)
+        if op.get("x-admin-only"):
+            r = member.request(method.upper(), url, json={})
+            assert r.status_code == 403, f"{method} {path} answered {r.status_code} to a member"
+        elif method == "get" and op.get("security"):
+            r = member.get(url)
+            assert r.status_code not in (401, 403), f"{method} {path} answered {r.status_code} to a member"
 
 
 def test_setup_closes_once_there_is_an_admin(app, admin_client):
@@ -332,7 +357,7 @@ def test_tests_security_checks_and_releases_run_on_the_same_runner_and_node():
     # newest runner and Node 26 on purpose, so a newer machine shows up there first.
     flows = Path(__file__).resolve().parents[2] / ".github/workflows"
     runners, nodes = set(), set()
-    for name in ("test.yml", "security.yml", "release.yml"):
+    for name in ("test.yml", "security.yml", "release.yml", "quality.yml"):
         text = (flows / name).read_text(encoding="utf-8")
         if name == "test.yml":
             newest = text.split("  frontend-newest:\n", 1)[1].split("\n  docker:\n", 1)[0]
@@ -342,3 +367,21 @@ def test_tests_security_checks_and_releases_run_on_the_same_runner_and_node():
         nodes |= set(re.findall(r"node-version: '([^']+)'", text))
     assert runners == {"ubuntu-24.04"}
     assert len(nodes) == 1 and re.fullmatch(r"\d+\.\d+\.\d+", next(iter(nodes))), nodes
+
+
+def test_quality_checks_only_read_and_use_pinned_tools():
+    flows = Path(__file__).resolve().parents[2] / ".github/workflows"
+    text = (flows / "quality.yml").read_text(encoding="utf-8")
+    # Every action at a full commit, with its version beside it.
+    uses = re.findall(r"uses: (\S+)(.*)", text)
+    assert uses and all(re.search(r"@[0-9a-f]{40}$", u) and re.match(r" # v\d", note) for u, note in uses), (
+        uses
+    )
+    # Every tool image at a digest.
+    images = re.findall(r"(?:ghcr\.io|semgrep)/\S+", text)
+    assert images and all(re.search(r":[\w.]+@sha256:[0-9a-f]{64}$", i) for i in images), images
+    # It can only read; no job asks for more.
+    assert "permissions:\n  contents: read\n" in text and text.count("permissions:") == 1
+    assert "persist-credentials: false" in text and "secrets." not in text
+    # The tools for the browser checks come from a lockfile, outside the app.
+    assert text.count("npm ci --ignore-scripts") == 2 and "schemathesis==" in text

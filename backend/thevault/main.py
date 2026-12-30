@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -33,7 +34,7 @@ from .api import settings as settings_api
 from .api import system as system_api
 from .api import users as users_api
 from .api.common import username_key
-from .auth import current_user, wide_proxy_ranges
+from .auth import current_user, require_admin, require_signed_in_admin, wide_proxy_ranges
 from .config import settings
 from .db import SessionLocal, get_session, init_db
 from .login_throttle import LoginThrottle
@@ -97,6 +98,34 @@ def _first_start_notes() -> None:
             setup_code.announce()
 
 
+ADMIN_GUARDS = (require_admin, require_signed_in_admin)
+
+
+def _needs_admin(dependant) -> bool:
+    return any(d.call in ADMIN_GUARDS or _needs_admin(d) for d in dependant.dependencies)
+
+
+def _mark_admin_only(app: FastAPI) -> None:
+    """Mark each operation only admins may use as x-admin-only in the API
+    description, worked out from the route's own guards, so it can't drift.
+    The quality checks ask a plain member for each one and expect 403."""
+    plain = app.openapi
+
+    def openapi() -> dict:
+        first = app.openapi_schema is None
+        schema = plain()
+        if first:
+            # Routers stay nested: each context has the route and its full path.
+            for ctx in iter_route_contexts(app.routes):
+                route = ctx.original_route
+                if isinstance(route, APIRoute) and route.include_in_schema and _needs_admin(route.dependant):
+                    for method in set(ctx.methods or ()) - {"HEAD", "OPTIONS"}:
+                        schema["paths"][ctx.path_format][method.lower()]["x-admin-only"] = True
+        return schema
+
+    app.openapi = openapi
+
+
 def create_app() -> FastAPI:
     # A bad THEVAULT_URL_BASE stops the start here, with a message that says why.
     prefix = urlbase.base()
@@ -110,7 +139,8 @@ def create_app() -> FastAPI:
             "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login "
             "(a session cookie), or send an API key from Settings > API as the X-Api-Key header. "
             "A key acts as the admin who made it, except that it can't make or revoke keys, change "
-            "passwords, or upload and restore backups."
+            "passwords, or upload and restore backups. An operation marked x-admin-only answers "
+            "403 to a profile that isn't an admin."
         ),
         lifespan=lifespan,
         docs_url=None,
@@ -169,6 +199,8 @@ def create_app() -> FastAPI:
         imports_api,
     ):
         app.include_router(module.router, prefix="/api")
+
+    _mark_admin_only(app)
 
     @app.get("/openapi.json", include_in_schema=False)
     def api_description(_: User = Depends(current_user)) -> JSONResponse:

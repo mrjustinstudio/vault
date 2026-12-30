@@ -54,6 +54,7 @@ def export_for(db: Session, user: User) -> dict:
             "game": g.title,
             "variant": g.variant,
             "mark": m.status,
+            "form": m.form,
             "marked_at": _stamp(m.created_at),
             "request": {"status": m.request_status, "note": m.request_note} if m.request_status else None,
         }

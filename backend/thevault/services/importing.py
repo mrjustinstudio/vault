@@ -25,7 +25,19 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import MARK_OWN, MARK_WANT, PLAY_STATUSES, Console, Game, Mark, Play, User
+from ..models import (
+    FORM_FILE,
+    FORM_SHELF,
+    FORMS,
+    MARK_OWN,
+    MARK_WANT,
+    PLAY_STATUSES,
+    Console,
+    Game,
+    Mark,
+    Play,
+    User,
+)
 from ..text import name_key
 from ..words import keep
 from . import requesting
@@ -42,7 +54,7 @@ CHUNK = 5000
 FIRST_DAY = date(1950, 1, 1)
 
 # The Vault's own columns, in the order "Export my list" writes them.
-COLUMNS = ("platform", "name", "variant", "mark", "play_status", "started_on", "finished_on")
+COLUMNS = ("platform", "name", "variant", "mark", "play_status", "started_on", "finished_on", "form")
 
 # Other names for each column, as other apps write them (compared in lower case).
 _HEADERS = {
@@ -61,6 +73,7 @@ _HEADERS = {
     ),
     "started_on": ("started_on", "started on", "started"),
     "finished_on": ("finished_on", "finished on", "finished"),
+    "form": ("form", "format", "copy", "physical or digital"),
 }
 
 _MARKS = {
@@ -79,6 +92,12 @@ _PLAYS = {
 # Playnite's "Played" and "On Hold", RomM's "incomplete". Backlog would say the
 # game is still to be played, so the game comes with no play status.
 _NO_STATUS = frozenset({"played", "on hold", "incomplete"})
+# How someone has a game they own: the cartridge or disc, or a file.
+_FORMS = {
+    FORM_SHELF: ("shelf", "cartridge", "cart", "disc", "disk", "physical", "boxed", "loose", "on the shelf"),
+    FORM_FILE: ("file", "rom", "iso", "digital", "a file", "download"),
+}
+_FORM_OF = {w: f for f, words in _FORMS.items() for w in words}
 _MARK_OF = {w: m for m, words in _MARKS.items() for w in words}
 _PLAY_OF = {w: p for p, words in _PLAYS.items() for w in words}
 
@@ -141,6 +160,8 @@ class Row:
     name: str
     variant: str = ""
     mark: str | None = None
+    # For "own": shelf, file, or None when the file doesn't say.
+    form: str | None = None
     play: str | None = None
     # The play status as the file wrote it, when it came without one (_NO_STATUS).
     said: str | None = None
@@ -243,12 +264,18 @@ def read_rows(data: bytes) -> list[Row]:
             )
             mark_word = cell("mark").lower()
             if not has_mark:
-                # A list from another app is the games the person has.
+                # A list from another app (RomM, Playnite) is the game files
+                # the person has.
                 row.mark = MARK_OWN
+                # Unless its own form column says otherwise.
+                row.form = _FORM_OF.get(cell("form").lower(), FORM_FILE)
             elif mark_word:
                 row.mark = _MARK_OF.get(mark_word)
                 if row.mark is None:
                     row.reason = "mark"
+                elif row.mark == MARK_OWN:
+                    # A word this doesn't know says nothing: the game still comes.
+                    row.form = _FORM_OF.get(cell("form").lower())
             play_word = cell("play_status").lower()
             if play_word in _NO_STATUS:
                 row.said = cell("play_status")
@@ -402,6 +429,7 @@ class Item:
     play: str | None
     started_on: date | None = None
     finished_on: date | None = None
+    form: str | None = None
 
 
 def save(db: Session, user: User, items: list[Item]) -> dict:
@@ -429,17 +457,26 @@ def save(db: Session, user: User, items: list[Item]) -> dict:
         outcomes = set()
         if item.mark in (MARK_OWN, MARK_WANT):
             row = marks.get(item.game_id)
+            form = item.form if item.mark == MARK_OWN and item.form in FORMS else None
             if row is None:
-                db.add(Mark(user_id=user.id, game_id=item.game_id, status=item.mark))
+                db.add(Mark(user_id=user.id, game_id=item.game_id, status=item.mark, form=form))
                 outcomes.add("saved")
             elif row.status == item.mark:
-                outcomes.add("same")
+                if form and row.form is None:
+                    # The file says how, where the person hadn't.
+                    row.form = form
+                    outcomes.add("saved")
+                elif form and row.form != form:
+                    outcomes.add("kept")
+                else:
+                    outcomes.add("same")
             elif row.status == MARK_WANT and item.mark == MARK_OWN:
                 # As the I own this button does: take back a request still
                 # waiting in Requestarr, and forget it here.
                 requesting.cancel(user, row)
                 row.request_id = row.request_status = row.request_note = None
                 row.status = MARK_OWN
+                row.form = form
                 outcomes.add("saved")
             else:
                 outcomes.add("kept")
@@ -473,7 +510,8 @@ def save(db: Session, user: User, items: list[Item]) -> dict:
 
 def export_rows(db: Session, user: User) -> list[list[str]]:
     """This person's marks and play status as rows of The Vault's own CSV."""
-    marks = {m.game_id: m.status for m in db.scalars(select(Mark).where(Mark.user_id == user.id))}
+    rows = {m.game_id: m for m in db.scalars(select(Mark).where(Mark.user_id == user.id))}
+    marks = {gid: m.status for gid, m in rows.items()}
     plays = {p.game_id: p for p in db.scalars(select(Play).where(Play.user_id == user.id))}
     ids = set(marks) | set(plays)
     if not ids:
@@ -496,6 +534,7 @@ def export_rows(db: Session, user: User) -> list[list[str]]:
                 p.status if p else "",
                 p.started_on.isoformat() if p and p.started_on else "",
                 p.finished_on.isoformat() if p and p.finished_on else "",
+                (rows[g.id].form or "") if g.id in rows and rows[g.id].status == MARK_OWN else "",
             ]
         )
     return out
@@ -511,7 +550,7 @@ def to_csv(rows: list[list[str]]) -> str:
 
 # The example file: a few well-known games, each showing one thing the file can say.
 EXAMPLE = [
-    ["Nintendo Entertainment System", "Super Mario Bros.", "", "own", "finished", "", "1999-12-25"],
+    ["Nintendo Entertainment System", "Super Mario Bros.", "", "own", "finished", "", "1999-12-25", "shelf"],
     [
         "Super Nintendo Entertainment System",
         "Legend of Zelda, The - A Link to the Past",
@@ -520,8 +559,9 @@ EXAMPLE = [
         "playing",
         "",
         "",
+        "",
     ],
-    ["Mega Drive / Genesis", "Sonic the Hedgehog", "", "own", "", "", ""],
-    ["PlayStation", "Final Fantasy VII", "", "want", "", "", ""],
-    ["Game Boy", "Tetris", "", "", "finished", "", ""],
+    ["Mega Drive / Genesis", "Sonic the Hedgehog", "", "own", "", "", "", "file"],
+    ["PlayStation", "Final Fantasy VII", "", "want", "", "", "", ""],
+    ["Game Boy", "Tetris", "", "", "finished", "", "", ""],
 ]
