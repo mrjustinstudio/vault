@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import App from './App.jsx';
@@ -149,7 +149,9 @@ describe('Backups', () => {
     const ask = screen.getByRole('alertdialog', { name: 'Delete this backup?' });
     expect(ask).toHaveTextContent('deleted from the server for good');
     await user.click(within(ask).getByRole('button', { name: 'Delete backup' }));
-    expect(fetchMock).toHaveBeenCalledWith(`/api/backups/${backup.name}`, expect.objectContaining({ method: 'DELETE' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(`/api/backups/${backup.name}`, expect.objectContaining({ method: 'DELETE' })),
+    );
     const keep = screen.getByLabelText('How many daily backups to keep');
     await user.clear(keep);
     await user.type(keep, '14');
@@ -333,7 +335,7 @@ describe('API keys', () => {
     expect(screen.queryByLabelText('The new key')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Revoke…' }));
     await user.click(within(screen.getByRole('alertdialog', { name: 'Revoke this key?' })).getByRole('button', { name: 'Revoke key' }));
-    expect(fetchMock).toHaveBeenCalledWith('/api/api-keys/3', expect.objectContaining({ method: 'DELETE' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/api-keys/3', expect.objectContaining({ method: 'DELETE' })));
     expect(await screen.findByText(/No keys yet\./)).toBeInTheDocument();
   });
 });

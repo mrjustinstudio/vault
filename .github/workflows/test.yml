@@ -84,12 +84,39 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '26'
+          node-version: '26.13.1'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       # npm install, not npm ci: it keeps package-lock.json's versions and
       # adds any Linux-only optional build pieces a lockfile made on the PC
       # leaves out.
+      - name: Install (the versions in package-lock.json)
+        working-directory: frontend
+        run: npm install
+      - name: ESLint
+        working-directory: frontend
+        run: npm run lint
+      - name: Vitest
+        working-directory: frontend
+        run: npm test
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+
+  # The same checks on the newest runner and the newest Node 26. Tests and releases
+  # are pinned (ubuntu-24.04, Node 26.13.1), so a newer machine shows up here
+  # first; when this passes there for a while, move the pins forward together.
+  frontend-newest:
+    name: Frontend on the newest runner (ubuntu-latest, newest Node 26)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          check-latest: true
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Install (the versions in package-lock.json)
         working-directory: frontend
         run: npm install

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import App from './App.jsx';
@@ -103,6 +103,7 @@ describe('Settings', () => {
     expect(bodyOf(fetchMock, 'PUT', '/api/settings')).toEqual({ first_region: 'eu' });
     // Saved: the same link leaves without asking.
     await user.click(within(nav).getByRole('link', { name: 'Timeline' }));
+    await waitFor(() => expect(within(nav).getByRole('link', { name: 'Timeline' })).toHaveAttribute('aria-current', 'page'));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Europe')).not.toBeInTheDocument();
   });
@@ -115,6 +116,8 @@ describe('Settings', () => {
     const nav = screen.getByRole('navigation', { name: 'Main' });
     await user.click(within(nav).getByRole('link', { name: 'Timeline' }));
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Leave' }));
+    // Leaving comes after the dialog's answer (an awaited promise), so wait for it.
+    await waitFor(() => expect(within(nav).getByRole('link', { name: 'Timeline' })).toHaveAttribute('aria-current', 'page'));
     expect(screen.queryByLabelText('Japan')).not.toBeInTheDocument();
   });
 
@@ -483,7 +486,9 @@ describe('Connections', () => {
     await user.click(removeButton);
     ask = screen.getByRole('alertdialog');
     await user.click(within(ask).getByRole('button', { name: 'Remove' }));
-    expect(fetchMock).toHaveBeenCalledWith('/api/connections/arcadarr', expect.objectContaining({ method: 'DELETE' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/connections/arcadarr', expect.objectContaining({ method: 'DELETE' })),
+    );
     expect(await within(card).findByRole('status')).toHaveTextContent('Removed.');
     // Never the browser's own pop-up.
     expect(confirmSpy).not.toHaveBeenCalled();

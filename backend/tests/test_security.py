@@ -324,3 +324,21 @@ def test_every_command_drops_root_first(monkeypatch):
     with pytest.raises(SystemExit):
         main.run()
     assert order == ["drop", "reset"]
+
+
+def test_tests_security_checks_and_releases_run_on_the_same_runner_and_node():
+    # A release must never meet a machine the tests didn't: one runner and one exact
+    # Node everywhere, apart from test.yml's frontend-newest job, which runs on the
+    # newest runner and Node 26 on purpose, so a newer machine shows up there first.
+    flows = Path(__file__).resolve().parents[2] / ".github/workflows"
+    runners, nodes = set(), set()
+    for name in ("test.yml", "security.yml", "release.yml"):
+        text = (flows / name).read_text(encoding="utf-8")
+        if name == "test.yml":
+            newest = text.split("  frontend-newest:\n", 1)[1].split("\n  docker:\n", 1)[0]
+            assert "runs-on: ubuntu-latest" in newest and "check-latest: true" in newest
+            text = text.replace(newest, "")
+        runners |= set(re.findall(r"runs-on: (\S+)", text))
+        nodes |= set(re.findall(r"node-version: '([^']+)'", text))
+    assert runners == {"ubuntu-24.04"}
+    assert len(nodes) == 1 and re.fullmatch(r"\d+\.\d+\.\d+", next(iter(nodes))), nodes
