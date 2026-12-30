@@ -3,7 +3,7 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
-## 0.9.1 (unreleased): security fixes for 0.9.0
+## 0.9.1 (2026-12-30): security fixes for 0.9.0
 
 Only security fixes, for anyone still on 0.9.0 (`:latest` until a stable 0.10 is out). No
 database change, nobody is signed out, nothing to do but update. The fix for a removed person's
