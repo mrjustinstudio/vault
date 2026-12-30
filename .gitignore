@@ -32,3 +32,9 @@ mobile/dist/
 mobile/android/
 mobile/ios/
 mobile/app.local.json
+# Signing keys never go in the repo (`eas credentials` and Apple's keys write these)
+mobile/credentials.json
+mobile/credentials/
+*.jks
+*.keystore
+*.p8

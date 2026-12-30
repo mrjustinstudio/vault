@@ -885,9 +885,9 @@
     }
   },
   "info": {
-    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie; with \"token\": true, a token to send as Authorization: Bearer, as the phone app does), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, add, change or remove people, change the connections, or upload, restore or delete backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin.",
+    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie; with \"token\": true, a token to send as Authorization: Bearer, as the phone app does), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, add, change or remove people, change the connections, or upload, restore or delete backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin. A request body over 1 MB answers 413; uploading a backup (2 GB), a game-list file (48 MB) and saving an imported list (16 MB) have their own, bigger limits.",
     "title": "The Vault",
-    "version": "0.10.0-beta.4"
+    "version": "0.10.0-beta.5"
   },
   "openapi": "3.1.0",
   "paths": {

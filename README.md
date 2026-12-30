@@ -2,13 +2,14 @@
 
 A reference site for video games that runs on your own server: every console, every game released
 on each one, the companies behind them, and a timeline that ties it all together. Each person signs
-in with their own account and marks the games they own or want.
+in with their own account, marks the games they own, want and play, and rates them. The Vault picks
+what to play tonight, and answers "do we already own this?" in a shop, on the website or the phone app.
 
 ![The Vault's console timeline, with made-up data](docs/screenshot.png)
 
 Website: [thevaultdb.app](https://thevaultdb.app) · Guides: [wiki.mrjustin.studio/vault](https://wiki.mrjustin.studio/vault)
 
-**Public beta (0.9).** It runs every day at home, but it hasn't had many outside installs yet.
+**Public beta (0.10).** It runs every day at home, but it hasn't had many outside installs yet.
 Please [open an issue](https://github.com/mrjustinstudio/vault/issues) when something goes wrong.
 
 ## What it does
@@ -25,20 +26,33 @@ Please [open an issue](https://github.com/mrjustinstudio/vault/issues) when some
   short histories from Wikipedia, each credited.
 - Search across games, consoles, series and companies, and a page per series.
 - "I own this" and "I want this" for each person, with a My games page and Mine, Missing and
-  Wanted filters on every console.
+  Wanted filters on every console. An owned game is on the shelf (the cartridge or disc) or a
+  file, kept apart from what's on the server.
 - A play status for each person (playing, finished, backlog, dropped or played) with the days started and
   finished, a filter on every console and a list for each on My games.
 - Your own ratings out of 100, drawn as five controllers in one of ten drawings of our own
   (an old joystick, a pad with side-by-side or offset sticks, a handheld...), matched to each
-  game's console or picked once. Private unless you share them as Our house.
+  game's console or picked once. Private unless you share them as Our house. Rate games you know
+  shows well-known games from the consoles you have the most games on, to rate or skip.
+- What should we play? picks a game from what your household has, for who's playing, how many
+  and the mood, and can leave out what someone already finished.
+- For you suggests games from your own ratings, worked out on your server (nothing about your
+  taste leaves it), and Worth looking for does the same with games nobody here has yet.
+- Do we already own this?: type a game's name in a shop and see at once whether it's on your
+  shelf, on the server, or wanted by someone here.
+- Ready-made lists: the best of each console, launch games, Japan only and four-player games,
+  for one console or all of them.
 - Optional: reads an [Arcadarr](https://github.com/mrjustinstudio/arcadarr) library to show which
   games are on the server, and passes wishes on to
   [Requestarr](https://github.com/mrjustinstudio/requestarr).
-- Bring your games over from a CSV file: The Vault's own, or a list from another app such as
-  Playnite. You see what matched and choose where a name fits several games before anything is
-  added. Take your list away again with Export my list (CSV) or Export my data (JSON).
+- Bring your games over from a CSV file (The Vault's own, or Playnite's), LaunchBox's Platforms
+  files, or a RomM server. You see what matched and choose where a name fits several games before
+  anything is added. Take your list away again with Export my list (CSV) or Export my data (JSON).
 - Users with passwords and a wrong-password limit, an account menu at the top right, dark and
-  light themes, and pages made for phones.
+  light themes, and pages made for phones. Where you're signed in lists every browser and phone
+  signed in to your account, and signs any of them out.
+- A phone app for iPhone and Android, out with the release: look games up and mark them, even
+  with no signal (marks made offline send themselves later), and pick what to play.
 - Five languages: English, Spanish, French, German and Portuguese (Brazil), picked per person.
 - System > Events: who changed what (users, settings, connections, keys, backups, restarts),
   kept 90 days.
@@ -157,7 +171,7 @@ description is at `/openapi.json` for signed-in users and keys, and a copy is in
 - **A security problem?** Please don't open an issue; see [SECURITY.md](SECURITY.md).
 - **Forgot the admin password?** Run `docker exec -it vault thevault reset-password <name>`. It
   prints a temporary password that must be changed at the next sign-in.
-- **Logs:** admins see them on the Logs page; the files are in `/data/logs`.
+- **Logs:** admins see them on System > Logs; the files are in `/data/logs`.
 
 ## Sources and credits
 
@@ -180,7 +194,8 @@ cd backend && pip install -e '.[dev]' && pytest -q && ruff check thevault tests
 cd frontend && npm ci && npm test && npm run lint && npm run build
 ```
 
-`npm run dev` serves the web app on port 5173 and sends `/api` to the server on 6809. See
+`npm run dev` serves the web app on port 5173 and sends `/api` to the server on 6809. The phone
+app's code joins this repository when the app is released. See
 [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. To fix or add a language, see
 [TRANSLATING.md](TRANSLATING.md); you don't need to be a programmer.
 

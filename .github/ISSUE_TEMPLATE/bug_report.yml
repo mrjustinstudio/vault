@@ -29,7 +29,7 @@ body:
     attributes:
       label: The Vault version
       description: Settings shows it, or the image tag you run.
-      placeholder: "0.10.0-beta.4"
+      placeholder: "0.10.0-beta.5"
     validations:
       required: true
   - type: dropdown

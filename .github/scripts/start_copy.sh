@@ -27,7 +27,10 @@ subnet="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Subne
 sudo iptables -I DOCKER-USER -s "$subnet" ! -d "$subnet" -m conntrack --ctstate NEW -j REJECT
 echo "The copy's network ($subnet) can't start connections outside itself"
 
-docker run --detach --name vault \
+# unless-stopped, as docker-compose.yml has it: Restart (in the account menu,
+# which ZAP's crawler can click) ends the process for the restart policy to
+# start it again, and without one the copy would stay down.
+docker run --detach --name vault --restart unless-stopped \
   --publish 127.0.0.1:6809:6809 \
   --env PUID="$(id -u)" --env PGID="$(id -g)" \
   --env THEVAULT_BACKGROUND_JOBS=false \

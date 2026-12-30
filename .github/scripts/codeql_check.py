@@ -12,8 +12,14 @@ import json
 import sys
 from pathlib import Path
 
+files = sorted(glob.glob("codeql-results/*.sarif"))
+if not files:
+    # No results at all means the analysis didn't write any, not that it
+    # found nothing: a pass here would hide a broken run.
+    print("::error::No CodeQL results in codeql-results/")
+    sys.exit(1)
 new = 0
-for sarif in sorted(glob.glob("codeql-results/*.sarif")):
+for sarif in files:
     with open(sarif, encoding="utf-8") as f:
         runs = json.load(f)["runs"]
     for run in runs:

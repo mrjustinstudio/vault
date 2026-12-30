@@ -143,6 +143,18 @@ def _earlier(a: str | None, b: str | None) -> str | None:
     return a if len(a) >= len(b) else b
 
 
+def _later(a: str | None, b: str | None) -> str | None:
+    """The later of two dates of any precision (on a tie, the more precise)."""
+    if not a:
+        return b
+    if not b:
+        return a
+    n = min(len(a), len(b))
+    if a[:n] != b[:n]:
+        return a if a[:n] > b[:n] else b
+    return a if len(a) >= len(b) else b
+
+
 def console_facts(http: httpx.Client, ids: list[str]) -> dict[str, ConsoleFacts]:
     """Dates, units sold, makers, before/after and photo for console items."""
     out: dict[str, ConsoleFacts] = {i: ConsoleFacts() for i in ids}
@@ -175,7 +187,8 @@ def console_facts(http: httpx.Client, ids: list[str]) -> dict[str, ConsoleFacts]
                     attr = f"released_{region}"
                     setattr(facts, attr, _earlier(getattr(facts, attr), day))
             if "disc" in row:
-                facts.discontinued = facts.discontinued or cut_date(row["disc"], row.get("discPrec"))
+                # One date per region at times: the console ended when the last one did.
+                facts.discontinued = _later(facts.discontinued, cut_date(row["disc"], row.get("discPrec")))
             if "units" in row:
                 try:
                     units = int(float(row["units"]))

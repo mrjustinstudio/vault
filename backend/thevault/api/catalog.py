@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .. import server_settings
 from ..auth import current_user
-from ..catalog import launch_days
+from ..catalog import end_dates, launch_days
 from ..db import get_session
 from ..models import Company, Console, Picture, Series, User
 from ..words import tr
@@ -25,7 +25,8 @@ from .pictures import picture_out
 router = APIRouter(tags=["catalog"])
 
 REGION_NAMES = {"na": "North America", "eu": "Europe", "jp": "Japan"}
-# Consoles of the newest generation are still on sale unless an end date says otherwise.
+# Consoles of the newest generation are still on sale unless an end date says
+# otherwise, and so are older ones the end-date table marks ON_SALE.
 NEWEST_GENERATION = 9
 # How long a bar runs when the end isn't known and no successor shows it.
 GUESS_YEARS = 6
@@ -67,7 +68,7 @@ def spans(consoles: list[Console]) -> dict[str, Span]:
         end = year_of(c.discontinued)
         if end is not None:
             out[c.slug] = Span(start, max(start, end), "ended")
-        elif c.generation >= NEWEST_GENERATION:
+        elif c.generation >= NEWEST_GENERATION or end_dates.still_on_sale(c.slug):
             out[c.slug] = Span(start, max(start, now), "on_sale")
         else:
             after = by_qid.get(c.followed_by_qid or "")

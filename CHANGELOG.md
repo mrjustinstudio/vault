@@ -3,6 +3,36 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
+## 0.10.0-beta.5 (2026-12-30): sixth public beta
+
+### Fixed
+
+- A console's end date no longer disappears when Wikidata stops giving one: a date known once
+  stays. Where Wikidata has none (the NES, the Atari 2600, the Genesis, the Super
+  Nintendo, the Xbox 360 and nine more), a small built-in table gives the date the console's
+  Wikipedia article gives, with a link to the revision it was read from, so their timeline bars
+  end where they really did instead of at a guess. Where Wikidata gives several end dates (one per
+  region), the latest is used, as the console ended when the last region did.
+- The Nintendo Switch shows as still on sale, with its bar running to today, instead of "End date
+  not known" with a bar stopping at the Switch 2. It's still made everywhere but Europe. The Wii U
+  ends on January 31, 2017, as its Wikipedia article says, instead of Wikidata's 2018.
+- A date in the built-in end-date table that is later put right reaches servers that already have
+  the old one, and the table can also put right a wrong date Wikidata gives or once gave.
+- One word for one thing in the website's translations: French "liste de souhaits" and "Chez
+  nous" everywhere, French request tags that agree with "le jeu" (Approuvé, Refusé), and Play's
+  "Just me" (how many play) and "Only me" (who's playing) are no longer the same word in French,
+  Spanish, German and Portuguese.
+
+### Changed
+
+- The API description says how big a request can be: a body over 1 MB answers 413, and
+  uploading a backup (2 GB), a game-list file (48 MB) and saving an imported list (16 MB) have
+  their own limits. The README and SECURITY.md describe 0.10's features and safeguards.
+- The quality checks on GitHub: CodeQL fails when it writes no results at all, instead of
+  passing, and the Schemathesis and ZAP checks make sure the copy they test is still up and
+  still signed in as the admin when they finish (for ZAP, being signed out is a warning, as its
+  crawler can click Sign out). The copy they test comes back by itself after a Restart.
+
 ## 0.10.0-beta.4 (2026-12-30): fifth public beta
 
 ### Security

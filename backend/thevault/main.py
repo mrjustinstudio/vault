@@ -148,16 +148,19 @@ WIDE_PROXIES = (
 
 
 def _fix_launch_days() -> None:
-    """The hand-kept launch days go on at once after an update, not only at
-    the next Wikidata reading. A busy database just means next time."""
+    """The hand-kept launch days and end dates go on at once after an
+    update, not only at the next Wikidata reading. A busy database just
+    means next time."""
     from .services import reference
 
     try:
         with SessionLocal() as db:
             if changed := reference.fix_launch_days(db):
-                log.info("Launch days: %s consoles took days from the built-in table", changed)
+                log.info("Console dates: %s consoles took dates from the built-in tables", changed)
     except Exception:
-        log.exception("Couldn't put the built-in launch days on the consoles; trying again at the next start")
+        log.exception(
+            "Couldn't put the built-in console dates on the consoles; trying again at the next start"
+        )
 
 
 def _first_start_notes() -> None:
@@ -262,7 +265,9 @@ def create_app() -> FastAPI:
             "A key acts as the admin who made it, except that it can't make or revoke keys, change "
             "passwords, add, change or remove people, change the connections, or upload, restore or "
             "delete backups. An operation marked x-admin-only answers "
-            "403 to a profile that isn't an admin."
+            "403 to a profile that isn't an admin. A request body over 1 MB answers 413; "
+            "uploading a backup (2 GB), a game-list file (48 MB) and saving an imported list (16 MB) "
+            "have their own, bigger limits."
         ),
         lifespan=lifespan,
         max_body_size=MAX_BODY,

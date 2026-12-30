@@ -18,7 +18,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..catalog import launch_days
+from ..catalog import end_dates, launch_days
 from ..catalog.consoles import CONSOLES
 from ..config import settings
 from ..db import SessionLocal
@@ -91,10 +91,10 @@ def seed_consoles(db: Session) -> dict[str, Console]:
 
 
 def fix_launch_days(db: Session) -> int:
-    """Puts the hand-kept launch days (catalog/launch_days.py) on every
-    console now, without waiting for the next Wikidata reading. Says how
-    many consoles changed."""
-    changed = sum(launch_days.apply(c) for c in db.scalars(select(Console)))
+    """Puts the hand-kept launch days and end dates (catalog/launch_days.py,
+    catalog/end_dates.py) on every console now, without waiting for the
+    next Wikidata reading. Says how many consoles changed."""
+    changed = sum(bool(launch_days.apply(c) | end_dates.apply(c)) for c in db.scalars(select(Console)))
     if changed:
         db.commit()
     return changed
@@ -116,7 +116,11 @@ def _save_consoles(
         row.released, row.released_na = f.released, f.released_na
         row.released_eu, row.released_jp = f.released_eu, f.released_jp
         launch_days.apply(row)
-        row.discontinued, row.units_sold = f.discontinued, f.units_sold
+        # An end date Wikidata no longer gives stays: it was known once, and an
+        # end date doesn't stop being true. The hand-kept table fills the rest.
+        row.discontinued = f.discontinued or row.discontinued
+        end_dates.apply(row)
+        row.units_sold = f.units_sold
         row.follows_qid, row.followed_by_qid = f.follows, f.followed_by
         maker = next((companies[m] for m in f.makers if m in companies), None)
         row.maker_id = maker.id if maker else None

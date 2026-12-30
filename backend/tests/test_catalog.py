@@ -123,7 +123,8 @@ def test_a_year_page(shelves):
     assert [c["slug"] for c in y1985["on_sale"]] == ["nes"]
 
     y2003 = shelves.get("/api/years/2003").json()
-    assert [c["slug"] for c in y2003["ended"]] == ["nes"]
+    # The NES's date is Wikidata's; the Super Nintendo's comes from the built-in table.
+    assert [c["slug"] for c in y2003["ended"]] == ["nes", "snes"]
     assert y2003["on_sale"] == []  # guessed ends are never listed as on sale
 
     assert [c["slug"] for c in shelves.get(f"/api/years/{NOW}").json()["on_sale"]] == ["ps5"]

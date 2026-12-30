@@ -181,6 +181,8 @@ jobs:
             --max-examples 25 --workers 1 --seed 20261230 \
             --suppress-health-check all \
             --report junit --report-dir "$RUNNER_TEMP/schemathesis"
+      - name: Still up, and still signed in as the admin
+        run: python3 .github/scripts/still_admin.py Schemathesis
       - name: The copy's log
         if: failure()
         run: docker logs vault 2>&1 | tail -300
@@ -214,6 +216,12 @@ jobs:
             --env ZAP_AUTH_HEADER_SITE=127.0.0.1 \
             ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap-baseline.py -t "$VAULT_URL/" -j -c rules.tsv -m 3 -r report.html
+      - name: Still up, and still signed in as the admin
+        # A Restart click comes back (start_copy.sh's restart policy); a down
+        # copy fails. The crawler also clicks Sign out, and the packaged scan
+        # can't keep it off one button, so a sign-out is a warning in the
+        # summary: the pages after it were scanned signed out.
+        run: python3 .github/scripts/still_admin.py ZAP --warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
