@@ -26,6 +26,7 @@ from .. import __version__, connections
 from ..db import SessionLocal
 from ..models import SERVER_OWNED, SERVER_WANTED, Console, Game, GameVersion, LoadRun, ServerGame, utcnow
 from ..sources import http as net
+from ..words import keep, tr, tr_n
 
 log = logging.getLogger(__name__)
 
@@ -33,11 +34,11 @@ SOURCE = "library"
 READ_EVERY = timedelta(hours=1)
 # Arcadarr allows short bursts; a pause between consoles keeps well under it.
 PAUSE_SECONDS = 1.0
-NOT_SET = (
+NOT_SET = keep(
     "Add Arcadarr's address and API key on Settings > Connections (the key is on Arcadarr's "
     "Settings > Security page), then try again."
 )
-KEY_REFUSED = "Arcadarr turned the API key down. Paste the current one on Settings > Connections."
+KEY_REFUSED = keep("Arcadarr turned the API key down. Paste the current one on Settings > Connections.")
 _DISC = re.compile(r"\s*\(Disc [^)]*\)", re.I)
 _RANK = {SERVER_OWNED: 2, SERVER_WANTED: 1}
 
@@ -88,7 +89,7 @@ def _get(http: httpx.Client, path: str, **params):
         return net.get_json(http, str(http.base_url.join(path)), params=params or None)
     except net.SourceError as e:
         if "answered 401" in str(e) or "answered 403" in str(e):
-            raise Refused(KEY_REFUSED) from e
+            raise Refused(tr(KEY_REFUSED)) from e
         raise
 
 
@@ -98,8 +99,12 @@ def check(url: str, key: str) -> str:
     with _client(connections.Conn(url.rstrip("/"), key, "page", "page")) as http:
         platforms = _get(http, "/api/platforms")
     if not isinstance(platforms, list):
-        raise net.SourceError("That address answered, but not like Arcadarr does.")
-    return f"Arcadarr answered and took the key. It has {len(platforms)} systems."
+        raise net.SourceError(tr("That address answered, but not like Arcadarr does."))
+    return tr_n(
+        len(platforms),
+        "Arcadarr answered and took the key. It has {n} system.",
+        "Arcadarr answered and took the key. It has {n} systems.",
+    )
 
 
 def pick(games: list[Game]) -> Game:

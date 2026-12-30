@@ -1,12 +1,12 @@
-from thevault import logbuffer
+from thevault import __version__, logbuffer, models
 from thevault.main import reset_password
 
-from .conftest import client_for, make_user, sign_in
+from .conftest import client_for, make_user, setup_form, sign_in
 
 
 def test_health_is_open(client):
     r = client.get("/api/system/health")
-    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert r.status_code == 200 and r.json() == {"ok": True, "version": __version__}
     assert r.headers["X-Content-Type-Options"] == "nosniff"
     assert r.headers["X-Frame-Options"] == "DENY"
     assert r.headers["Cache-Control"] == "no-store"
@@ -86,3 +86,77 @@ def test_site_files_and_icons_are_served_signed_out(tmp_path, monkeypatch):
         assert page.status_code == 200 and "<title>The Vault</title>" in page.text
         assert c.get("/api/connections").status_code == 401
         assert "The Vault" in c.get("/..%2Fpyproject.toml").text
+
+
+def test_unknown_pages_get_a_real_404(tmp_path, monkeypatch):
+    """Every page address gets the app, with 404 when there's no such page.
+    A missing console, game, series, company or year is looked up only for
+    someone signed in; others aren't told what the catalog holds."""
+    from thevault import main
+    from thevault.db import SessionLocal
+
+    (tmp_path / "index.html").write_text("<!doctype html><title>The Vault</title>", encoding="utf-8")
+    monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
+    with SessionLocal() as db:
+        nes = models.Console(
+            slug="nes",
+            name="Nintendo Entertainment System",
+            short_name="NES",
+            kind="home",
+            generation=3,
+            maker_name="Nintendo",
+        )
+        db.add(nes)
+        db.flush()
+        db.add(
+            models.Game(
+                console_id=nes.id,
+                list_key="tetris",
+                slug="tetris",
+                title="Tetris",
+                sort_title="tetris",
+                regions="USA",
+                source="nointro",
+            )
+        )
+        db.add(models.Series(wikidata_id="Q1", slug="tetris", name="Tetris"))
+        db.add(models.Company(slug="nintendo", name="Nintendo"))
+        db.commit()
+    with client_for(main.create_app()) as c:
+        for page in (
+            "/",
+            "/timeline",
+            "/settings/backups",
+            "/settings/status",
+            "/system/tasks",
+            "/privacy",
+            "/system/updates",
+            "/system/events",
+            "/import",
+            "/consoles/",
+        ):
+            assert c.get(page).status_code == 200, page
+        missing = c.get("/no-such-page")
+        assert missing.status_code == 404 and "<title>The Vault</title>" in missing.text
+        assert c.get("/years/abc").status_code == 404
+        assert c.get("/consoles/nope").status_code == 200  # signed out: not told
+        assert c.get("/api/nope").status_code == 404
+        assert c.post("/api/auth/setup", json=setup_form()).status_code == 200
+        found = [
+            "/consoles/nes",
+            "/consoles/nes/games/tetris",
+            "/series/tetris",
+            "/companies/nintendo",
+            "/years/1985",
+        ]
+        for page in found:
+            assert c.get(page).status_code == 200, page
+        gone = [
+            "/consoles/nope",
+            "/consoles/nes/games/nope",
+            "/series/nope",
+            "/companies/nope",
+            "/years/1200",
+        ]
+        for page in gone:
+            assert c.get(page).status_code == 404, page

@@ -3,10 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#111316" />
+    <!-- The page sets both to its own theme once it loads. -->
+    <meta name="theme-color" content="#f3efe7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111316" media="(prefers-color-scheme: dark)" />
     <meta name="robots" content="noindex, nofollow" />
-    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <!-- The server sets this to the site's root (THEVAULT_URL_BASE), so the
+         page's links work under a sub-path and on every page address. -->
+    <base href="/" />
+    <!-- The icon follows the browser's light or dark setting: favicon.svg
+         switches by itself, and browsers that read media on links pick the
+         matching file. -->
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/icon-light.svg" type="image/svg+xml" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/icons/icon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="/icons/favicon-light-32.png" sizes="32x32" type="image/png" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/icons/favicon-dark-32.png" sizes="32x32" type="image/png" media="(prefers-color-scheme: dark)" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="apple-mobile-web-app-title" content="The Vault" />

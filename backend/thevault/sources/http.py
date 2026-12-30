@@ -85,7 +85,7 @@ def request(http: httpx.Client, method: str, url: str, **kwargs) -> httpx.Respon
         if r.status_code >= 400:
             raise SourceError(f"{host} answered {r.status_code}")
         return r
-    raise SourceError(f"{last}, {MAX_TRIES} tries")
+    raise SourceError(f"{last} (tried {MAX_TRIES} times)")
 
 
 def get(http: httpx.Client, url: str, **kwargs) -> httpx.Response:

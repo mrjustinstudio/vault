@@ -9,12 +9,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from .. import urlbase
 from ..auth import current_user
 from ..db import get_session
 from ..models import Picture, User
 from ..services import igdb
 from ..services.reference import picture_dir
 from ..sources import http as net
+from ..words import tr
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +28,7 @@ def picture_out(p: Picture | None) -> dict | None:
     if p is None or not p.path:
         return None
     return {
-        "url": f"/api/pictures/{p.id}",
+        "url": urlbase.link(f"/api/pictures/{p.id}"),
         "artist": p.artist,
         "license": p.license,
         "license_url": p.license_url,
@@ -46,7 +48,7 @@ def get_igdb_picture(
         log.info("IGDB picture not fetched: %s", e)
         path = None
     if path is None:
-        raise HTTPException(status_code=404, detail="No such picture.")
+        raise HTTPException(status_code=404, detail=tr("No such picture."))
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=2592000"})
 
 
@@ -56,5 +58,5 @@ def get_picture(picture_id: int, _: User = Depends(current_user), db: Session = 
     folder = picture_dir().resolve()
     path = (folder / p.path).resolve() if p is not None and p.path else None
     if path is None or folder not in path.parents or not path.is_file():
-        raise HTTPException(status_code=404, detail="No such picture.")
+        raise HTTPException(status_code=404, detail=tr("No such picture."))
     return FileResponse(path, headers={"Cache-Control": "private, max-age=604800"})

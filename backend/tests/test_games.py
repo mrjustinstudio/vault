@@ -277,11 +277,13 @@ def test_console_game_list(admin_client, lists):
         "unlicensed": False,
         "versions": 3,
         "cover": None,
+        "poster": None,
         "mark": None,
         "server": None,
         "owned": False,
         "wanted": False,
         "request": None,
+        "play": None,
     }
     assert body["letters"] == {"#": 1, "L": 1, "M": 1, "S": 1}
     assert body["counts"] == {"all": 4, "na": 4, "eu": 2, "jp": 4, "unlicensed": 1}

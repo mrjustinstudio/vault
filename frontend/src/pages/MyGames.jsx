@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api.js';
-import { AREAS, AREA_SHORT } from '../format.js';
-import { OwnTags, Tag, pressed } from './GameList.jsx';
-import { REQUEST_TAG, requestLines } from './GamePage.jsx';
+import { AREAS, AREA_SHORT, PLAY, PLAY_LABEL, formatNumber } from '../format.js';
+import { N, t, tp } from '../i18n.js';
+import { OwnTags, Tag } from './GameList.jsx';
+import { pressed } from '../pressed.js';
+import { PosterGrid, ViewSwitch } from '../posters.jsx';
+import { useGameView } from '../useGameView.js';
+import { EmptyState, Loading } from '../states.jsx';
+import { MyGamesIcon } from '../icons.jsx';
 
-// Your collection and your wishlist, console by console.
+// Your collection, your wishlist and where you are with games, console by
+// console.
 
-const LISTS = [
-  ['own', 'Owned'],
-  ['want', 'Wanted'],
-];
+const LISTS = [['own', N('Owned')], ['want', N('Wanted')], ...PLAY];
 
 function path(which, consoleSlug, offset) {
   const params = new URLSearchParams({ list: which });
@@ -19,7 +22,11 @@ function path(which, consoleSlug, offset) {
   return `/me/games?${params}`;
 }
 
+// How many games are on a list: Owned and Wanted, then the play lists.
+const listCount = (page, id) => page.mark_counts?.[id] ?? page.play_counts?.[id] ?? 0;
+
 export default function MyGames() {
+  const [view, setView] = useGameView();
   const [which, setWhich] = useState('own');
   const [consoleSlug, setConsole] = useState(null);
   const [page, setPage] = useState(null);
@@ -57,11 +64,11 @@ export default function MyGames() {
   return (
     <div className="space-y-5">
       <div>
-        <p className="shelfmark">Yours</p>
-        <h2 className="mt-1 text-2xl font-semibold">My games</h2>
+        <p className="shelfmark">{t('Yours')}</p>
+        <h1 className="mt-1 text-2xl font-semibold">{t('My games')}</h1>
       </div>
 
-      <div role="group" aria-label="Which list" className="flex flex-wrap gap-2">
+      <div role="group" aria-label={t('Which list')} className="flex flex-wrap gap-2">
         {LISTS.map(([id, name]) => (
           <button
             key={id}
@@ -73,18 +80,23 @@ export default function MyGames() {
               setConsole(null);
             }}
           >
-            {name}
+            {t(name)}
+            {loaded && listCount(page, id) > 0 && (
+              <span className="ml-1 text-muted">{formatNumber(listCount(page, id))}</span>
+            )}
           </button>
         ))}
       </div>
 
       {loaded && which === 'own' && page.server_games_mine && (
         <p className="text-sm text-muted">
-          Games in the server&apos;s library count as yours. You can change that on{' '}
-          <Link to="/account" className="text-copper hover:underline">
-            My account
-          </Link>
-          .
+          {t("Games in the server's library count as yours. You can change that on {page}.", {
+            page: (
+              <Link to="/account" className="text-copper hover:underline">
+                {t('My account')}
+              </Link>
+            ),
+          })}
         </p>
       )}
 
@@ -93,12 +105,12 @@ export default function MyGames() {
           {error}
         </p>
       )}
-      {!loaded && !error && <p className="text-sm text-muted">Loading…</p>}
+      {!loaded && !error && <Loading shape="rows" />}
 
       {loaded && page.consoles.length > 1 && (
-        <div role="group" aria-label="Console" className="flex flex-wrap gap-2">
+        <div role="group" aria-label={t('Console')} className="flex flex-wrap gap-2">
           <button type="button" aria-pressed={!consoleSlug} className={pressed(!consoleSlug)} onClick={() => setConsole(null)}>
-            All <span className="text-muted">{all.toLocaleString()}</span>
+            {t('All')} <span className="text-muted">{formatNumber(all)}</span>
           </button>
           {page.consoles.map((c) => (
             <button
@@ -109,24 +121,43 @@ export default function MyGames() {
               title={c.name}
               onClick={() => setConsole(c.slug)}
             >
-              {c.short_name} <span className="text-muted">{c.count.toLocaleString()}</span>
+              {c.short_name} <span className="text-muted">{formatNumber(c.count)}</span>
             </button>
           ))}
         </div>
       )}
 
       {loaded && page.total === 0 && (
-        <p className="text-sm text-muted">
-          Nothing here yet. Open a game and press “{which === 'own' ? 'I own this' : 'I want this'}”.
-        </p>
+        <EmptyState
+          icon={MyGamesIcon}
+          action={
+            <Link to="/consoles" className="btn">
+              {t('Browse consoles')}
+            </Link>
+          }
+        >
+          {t('Nothing here yet. Open a game and press “{button}”.', {
+            button: which === 'own' ? t('I own this') : which === 'want' ? t('I want this') : PLAY_LABEL[which],
+          })}
+        </EmptyState>
       )}
       {loaded && page.total > 0 && (
-        <p aria-live="polite" className="text-sm text-muted">
-          {page.total.toLocaleString()} {page.total === 1 ? 'game' : 'games'}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p aria-live="polite" className="text-sm text-muted">
+            {tp(page.total, '{n} game', '{n} games')}
+          </p>
+          <ViewSwitch view={view} onChange={setView} />
+        </div>
       )}
 
-      {loaded && page.games.length > 0 && (
+      {loaded && page.games.length > 0 && view === 'posters' && (
+        <PosterGrid
+          games={page.games}
+          linkFor={(g) => `/consoles/${g.console.slug}/games/${g.slug}`}
+          under={(g) => [g.console.short_name, g.variant].filter(Boolean).join(' · ')}
+        />
+      )}
+      {loaded && page.games.length > 0 && view === 'list' && (
         <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
           {page.games.map((g) => (
             <li key={`${g.console.slug}/${g.slug}`}>
@@ -139,11 +170,6 @@ export default function MyGames() {
                   {g.variant && <span className="ml-2 text-xs text-muted">{g.variant}</span>}
                 </span>
                 <span className="flex shrink-0 flex-wrap justify-end gap-1">
-                  {g.request && REQUEST_TAG[g.request.status] && (
-                    <Tag tone="teal" title={requestLines(g.request).join(' ')}>
-                      {REQUEST_TAG[g.request.status]}
-                    </Tag>
-                  )}
                   <OwnTags g={g} />
                   <Tag title={g.console.name}>{g.console.short_name}</Tag>
                   {g.regions.map((r) => (
@@ -160,7 +186,7 @@ export default function MyGames() {
 
       {loaded && left > 0 && (
         <button type="button" className="btn-quiet" onClick={showMore} disabled={more}>
-          Show more ({left.toLocaleString()} left)
+          {t('Show more ({n} left)', { n: formatNumber(left) })}
         </button>
       )}
     </div>

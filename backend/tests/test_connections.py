@@ -82,7 +82,9 @@ def test_paste_the_arcadarr_key(admin_client, apps, caplog):
     # A new address alone keeps the saved key, and is checked too.
     arc.down = True
     r = admin_client.put("/api/connections/arcadarr", json={"url": "http://arcadarr.test:6503"})
-    assert r.status_code == 400 and r.json()["detail"].endswith("Nothing was saved.")
+    assert r.status_code == 400
+    # One sentence, then "Nothing was saved." (not "…4 tries Nothing was saved.").
+    assert r.json()["detail"].endswith("(tried 4 times). Nothing was saved.")
     assert connections.get("arcadarr").url == ARC_URL
 
 
@@ -109,7 +111,7 @@ def test_paste_the_requestarr_key(app, admin_client, apps):
     assert r.status_code == 200, r.text
     assert r.json()["detail"] == (
         "Requestarr 0.9.0 answered and took the key. "
-        "You aren't linked to a Requestarr profile yet; link yourself on Profiles. Saved."
+        "You aren't linked to a Requestarr profile yet; link yourself on Users. Saved."
     )
     assert requesting.configured() is True
     assert admin_client.post("/api/data/requestarr/check").json()["ok"] is True

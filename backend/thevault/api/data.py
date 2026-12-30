@@ -28,8 +28,9 @@ from ..models import (
     ServerGame,
     User,
 )
-from ..services import games, igdb, library, reference, requesting, runner
+from ..services import events, games, igdb, library, reference, requesting, runner
 from ..sources import http as net
+from ..words import tr
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/data", tags=["data"])
@@ -125,23 +126,29 @@ def check_requestarr(admin: User = Depends(require_admin)) -> dict:
         # Reviewed: Problem holds The Vault's own words or Requestarr's short reply, never a traceback.
         # codeql[py/stack-trace-exposure]
         return {"ok": False, "detail": str(e)}
-    said = f"Requestarr {version} answered and took the key. {requesting.profile_line(admin)}"
+    said = (
+        tr("Requestarr {version} answered and took the key.", version=version)
+        + " "
+        + requesting.profile_line(admin)
+    )
     return {"ok": True, "detail": " ".join(said.split())}
 
 
 @router.post("/{source}/refresh", status_code=202)
 def refresh(source: Source, admin: User = Depends(require_admin), db: Session = Depends(get_session)) -> dict:
     if source == reference.SOURCE and net.contact() is None:
-        raise HTTPException(status_code=409, detail=reference.NO_CONTACT)
+        raise HTTPException(status_code=409, detail=tr(reference.NO_CONTACT))
     if source == games.SOURCE and games.lists_dir() is None:
-        raise HTTPException(status_code=409, detail=games.NO_FOLDER)
+        raise HTTPException(status_code=409, detail=tr(games.NO_FOLDER))
     if source == library.SOURCE and not library.configured():
-        raise HTTPException(status_code=409, detail=library.NOT_SET)
+        raise HTTPException(status_code=409, detail=tr(library.NOT_SET))
     if source == igdb.SOURCE and not igdb.configured():
-        raise HTTPException(status_code=409, detail=igdb.NOT_SET)
+        raise HTTPException(status_code=409, detail=tr(igdb.NOT_SET))
     run_id = runner.start(source)
     if run_id is None:
-        raise HTTPException(status_code=409, detail="It's already running.")
+        raise HTTPException(status_code=409, detail=tr("It's already running."))
+    events.record(db, "data.refresh", by=admin, target=source)
+    db.commit()
     log.info("%s data load started by profile %s", source.title(), admin.id)
     db.expire_all()
     return {"run": run_out(db.get(LoadRun, run_id))}
@@ -154,6 +161,8 @@ def set_pictures(
     """Switch IGDB pictures on or off. Off keeps what's saved; pages just
     stop showing pictures."""
     igdb.set_pictures(db, body.on)
+    events.record(db, "pictures.on" if body.on else "pictures.off", by=admin)
+    db.commit()
     log.info("IGDB pictures switched %s by profile %s", "on" if body.on else "off", admin.id)
     return {"pictures": igdb.pictures_on(db), "cache": igdb.cache_stats()}
 

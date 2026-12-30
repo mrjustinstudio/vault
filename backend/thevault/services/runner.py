@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
 
@@ -44,6 +46,39 @@ _stop = threading.Event()
 _turn = threading.RLock()
 
 
+class Busy(Exception):
+    """A reading is running, so the database can't be swapped now."""
+
+
+# Set by close_for_restart: the process is about to stop, so no new reading
+# starts (it would be cut off half way).
+_closing = False
+
+
+def close_for_restart() -> None:
+    """Refuse every new reading from now on, for a restart. Raises Busy at
+    once when a reading or a restore is running."""
+    global _closing
+    with _lock:
+        if any(t.is_alive() for t in _running.values()) or not _turn.acquire(blocking=False):
+            raise Busy()
+        _turn.release()
+        _closing = True
+
+
+@contextmanager
+def exclusive() -> Iterator[None]:
+    """No reading runs or starts while this is held (a restore). Raises
+    Busy at once when one is running."""
+    with _lock:
+        if any(t.is_alive() for t in _running.values()) or not _turn.acquire(blocking=False):
+            raise Busy()
+        try:
+            yield
+        finally:
+            _turn.release()
+
+
 def is_running(source: str) -> bool:
     with _lock:
         t = _running.get(source)
@@ -51,10 +86,11 @@ def is_running(source: str) -> bool:
 
 
 def start(source: str) -> int | None:
-    """Start a loader. Returns its LoadRun id, or None when it is already running."""
+    """Start a loader. Returns its LoadRun id, or None when it is already
+    running or The Vault is about to restart."""
     with _lock:
         t = _running.get(source)
-        if t and t.is_alive():
+        if _closing or (t and t.is_alive()):
             return None
         with SessionLocal() as db:
             row = LoadRun(source=source, stage="Starting")
@@ -147,8 +183,20 @@ def is_due(source: str) -> bool:
     return due(source)
 
 
+# When the hourly check runs next, for pages that say when something will.
+_next_check: datetime | None = None
+
+
+def next_check() -> datetime | None:
+    return _next_check if schedule_alive() else None
+
+
 def _schedule() -> None:
-    while not _stop.wait(CHECK_EVERY_SECONDS):
+    global _next_check
+    while True:
+        _next_check = utcnow() + timedelta(seconds=CHECK_EVERY_SECONDS)
+        if _stop.wait(CHECK_EVERY_SECONDS):
+            break
         for source in LOADERS:
             try:
                 if is_due(source) and not is_running(source):
@@ -156,11 +204,33 @@ def _schedule() -> None:
                     start(source)
             except Exception:
                 log.exception("Weekly refresh check failed")
+        daily_jobs()
+
+
+def daily_jobs() -> None:
+    """The daily backup, the check for a new version (each when due) and
+    clearing out old events."""
+    from . import backups, events, updates
+
+    for job in (backups.run_daily_if_due, updates.check_if_due, events.prune_old):
+        try:
+            job()
+        except Exception:
+            log.exception("%s failed", job.__qualname__)
+
+
+_schedule_thread: threading.Thread | None = None
 
 
 def start_schedule() -> None:
+    global _schedule_thread
     _stop.clear()
-    threading.Thread(target=_schedule, name="weekly-refresh", daemon=True).start()
+    _schedule_thread = threading.Thread(target=_schedule, name="weekly-refresh", daemon=True)
+    _schedule_thread.start()
+
+
+def schedule_alive() -> bool:
+    return bool(_schedule_thread and _schedule_thread.is_alive())
 
 
 def stop_schedule() -> None:

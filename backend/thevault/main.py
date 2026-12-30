@@ -2,25 +2,31 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import secrets
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import __version__, logbuffer, setup_code
+from . import __version__, logbuffer, migrations, problem_page, setup_code, urlbase, web_pages, words
+from .api import apikeys as apikeys_api
 from .api import auth as auth_api
+from .api import backups as backups_api
 from .api import catalog as catalog_api
 from .api import connections as connections_api
 from .api import credits as credits_api
 from .api import data as data_api
 from .api import games as games_api
+from .api import imports as imports_api
 from .api import marks as marks_api
+from .api import me as me_api
 from .api import pictures as pictures_api
 from .api import search as search_api
 from .api import settings as settings_api
@@ -29,7 +35,7 @@ from .api import users as users_api
 from .api.common import username_key
 from .auth import current_user, wide_proxy_ranges
 from .config import settings
-from .db import SessionLocal, init_db
+from .db import SessionLocal, get_session, init_db
 from .login_throttle import LoginThrottle
 from .models import User
 from .passwords import hash_password
@@ -51,42 +57,87 @@ CSP = (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logbuffer.install(settings.data_dir)
-    init_db()
+    try:
+        init_db()
+    except migrations.StartProblem as problem:
+        # Stay up and say so on every page (see blocked() below), rather than
+        # stopping: a container that restarts would only hit the same wall.
+        app.state.blocked = problem
+        log.error("%s: %s", problem.title, problem.summary)
+        log.error("The Vault %s is showing that on every page until it's fixed", __version__)
+        yield
+        return
     _first_start_notes()
     runner.mark_interrupted()
     if settings.background_jobs:
         runner.start_schedule()
     log.info("The Vault %s started", __version__)
+    if urlbase.base():
+        log.info("Serving under %s (THEVAULT_URL_BASE)", urlbase.base())
     yield
     runner.stop_schedule()
 
 
+WIDE_PROXIES = (
+    "THEVAULT_TRUSTED_PROXIES trusts %s (%s addresses): anything connecting from there "
+    "can choose the visitor address The Vault sees. Set it to your reverse proxy's own "
+    "address instead."
+)
+
+
 def _first_start_notes() -> None:
     for entry, count in wide_proxy_ranges(settings.trusted_proxies):
-        log.warning(
-            "THEVAULT_TRUSTED_PROXIES trusts %s (%s addresses): anything connecting from there "
-            "can choose the visitor address The Vault sees. Set it to your reverse proxy's own "
-            "address instead.",
-            entry,
-            count,
-        )
+        # Reviewed: entry is an address range from THEVAULT_TRUSTED_PROXIES (such as
+        # 10.0.0.0/8) and count how many addresses it covers. Neither is a password,
+        # key or token; the server's owner is told so they can narrow the setting.
+        # codeql[py/clear-text-logging-sensitive-data]
+        log.warning(WIDE_PROXIES, entry, count)
     with SessionLocal() as db:
         if not db.scalar(select(func.count()).select_from(User)):
             setup_code.announce()
 
 
 def create_app() -> FastAPI:
+    # A bad THEVAULT_URL_BASE stops the start here, with a message that says why.
+    prefix = urlbase.base()
     # FastAPI's own API pages are off: they'd answer before sign-in. The
     # description is served below to signed-in profiles only.
     app = FastAPI(
+        servers=[{"url": prefix}] if prefix else None,
         title="The Vault",
         version=__version__,
+        description=(
+            "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login "
+            "(a session cookie), or send an API key from Settings > API as the X-Api-Key header. "
+            "A key acts as the admin who made it, except that it can't make or revoke keys, change "
+            "passwords, or upload and restore backups."
+        ),
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
     )
     app.state.login_throttle = LoginThrottle()
+    app.state.blocked = None
+
+    # Added before security_headers, so it sits inside it and its pages get
+    # the same headers.
+    @app.middleware("http")
+    async def blocked(request: Request, call_next):
+        problem = request.app.state.blocked
+        if problem is None:
+            return await call_next(request)
+        path = urlbase.route_path(request.scope)
+        if path == "/api/system/health":
+            return JSONResponse({"ok": False, "version": __version__}, status_code=503)
+        if path.startswith("/api/") or path == "/api":
+            # Only the title: anyone can ask, signed in or not. The page and the
+            # log say the rest.
+            return JSONResponse(
+                {"detail": f"{problem.title}. Open The Vault's address in a browser to see what to do."},
+                status_code=503,
+            )
+        return HTMLResponse(problem_page.render(problem), status_code=503)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -95,7 +146,7 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("Content-Security-Policy", CSP)
-        if request.url.path.startswith("/api/"):
+        if urlbase.route_path(request.scope).startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -112,6 +163,10 @@ def create_app() -> FastAPI:
         data_api,
         pictures_api,
         system_api,
+        backups_api,
+        apikeys_api,
+        me_api,
+        imports_api,
     ):
         app.include_router(module.router, prefix="/api")
 
@@ -125,10 +180,28 @@ def create_app() -> FastAPI:
     @app.get("/docs", include_in_schema=False)
     @app.get("/redoc", include_in_schema=False)
     def api_pages(_: User = Depends(current_user)) -> RedirectResponse:
-        return RedirectResponse("/openapi.json")
+        return RedirectResponse(urlbase.link("/openapi.json"))
 
     _mount_web_ui(app)
+    # Replies come in the language the page asked for (Accept-Language).
+    app.add_middleware(words.RequestLanguage)
+    # Last, so it's the outermost: everything inside sees the sub-path.
+    app.add_middleware(urlbase.UrlBase)
     return app
+
+
+_BASE_TAG = re.compile(r"<base\s[^>]*>", re.IGNORECASE)
+
+
+def _page(index: Path) -> str:
+    """index.html with its <base> set to the site's root, so the page's own
+    links (scripts, icons) work under a sub-path and on every page address."""
+    html = index.read_text(encoding="utf-8")
+    tag = f'<base href="{urlbase.base()}/" />'
+    html, found = _BASE_TAG.subn(tag, html, count=1)
+    if not found:
+        html = html.replace("<head>", f"<head>\n    {tag}", 1)
+    return html
 
 
 def _mount_web_ui(app: FastAPI) -> None:
@@ -143,7 +216,7 @@ def _mount_web_ui(app: FastAPI) -> None:
     root = STATIC_DIR.resolve()
 
     @app.get("/{path:path}", include_in_schema=False)
-    def web_ui(path: str) -> FileResponse:
+    def web_ui(path: str, request: Request, db: Session = Depends(get_session)) -> FileResponse:
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not found")
         if path:
@@ -151,10 +224,13 @@ def _mount_web_ui(app: FastAPI) -> None:
             # codeql[py/path-injection]
             candidate = (STATIC_DIR / path).resolve()
             # codeql[py/path-injection]
-            if candidate.is_file() and root in candidate.parents:
+            if candidate.is_file() and root in candidate.parents and candidate != index.resolve():
                 # codeql[py/path-injection]
                 return FileResponse(candidate)
-        return FileResponse(index)
+        # The page draws "not found" itself; the status tells browsers and
+        # link checkers the same.
+        status = 200 if web_pages.page_exists(path, request, db) else 404
+        return HTMLResponse(_page(index), status_code=status)
 
 
 def asgi_app(trusted_proxies: str | None = None):
@@ -168,11 +244,15 @@ def asgi_app(trusted_proxies: str | None = None):
 def reset_password(username: str) -> int:
     """Recovery from the host: give a profile a temporary password it must
     change at its next sign-in. Prints the temporary password."""
-    init_db()
+    try:
+        init_db()
+    except migrations.StartProblem as problem:
+        print(f"{problem.title}. {problem.summary}", file=sys.stderr)
+        return 1
     with SessionLocal() as db:
         user = db.scalar(select(User).where(User.username_key == username_key(username)))
         if user is None:
-            print(f"No profile named {username!r}.", file=sys.stderr)
+            print(f"No user named {username!r}.", file=sys.stderr)
             return 1
         temp = secrets.token_urlsafe(12)
         user.password_hash = hash_password(temp)
@@ -188,7 +268,7 @@ def reset_password(username: str) -> int:
 def run() -> None:
     parser = argparse.ArgumentParser(prog="thevault", description="The Vault server")
     sub = parser.add_subparsers(dest="command")
-    rp = sub.add_parser("reset-password", help="Give a profile a temporary password")
+    rp = sub.add_parser("reset-password", help="Give a user a temporary password")
     rp.add_argument("username")
     args = parser.parse_args()
     drop_root(settings.data_dir)

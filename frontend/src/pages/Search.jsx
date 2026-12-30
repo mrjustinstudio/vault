@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../api.js';
-import { AREAS, AREA_SHORT, kindLabel } from '../format.js';
+import { AREAS, AREA_SHORT, formatNumber, kindLabel } from '../format.js';
+import { t } from '../i18n.js';
 import { Placeholders, RowPlaceholders, SearchBox } from '../searching.jsx';
 import { useSearching } from '../useSearching.js';
-import { Tag } from './GameList.jsx';
+import { OwnTags, Tag } from './GameList.jsx';
 
 // One box that finds games (by any region's title), consoles (by any of
 // their names), series and companies. The address keeps the search, so a
@@ -85,20 +86,20 @@ export default function Search() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="shelfmark">Search</p>
-        <h2 className="mt-1 text-2xl font-semibold">Find a game, console, series or company</h2>
+        <p className="shelfmark">{t('Search')}</p>
+        <h1 className="mt-1 text-2xl font-semibold">{t('Find a game, console, series or company')}</h1>
       </div>
       <SearchBox
-        label="Search The Vault"
+        label={t('Search The Vault')}
         busy={busy}
         onSearch={() => (want === q ? setAgain((n) => n + 1) : go())}
-        placeholder="Try Zelda, Famicom or Square"
+        placeholder={t('Try Zelda, Famicom or Square')}
         value={typed}
         onChange={(e) => setTyped(e.target.value)}
         autoFocus
       />
 
-      {short && <p className="text-sm text-muted">Type at least two letters.</p>}
+      {short && <p className="text-sm text-muted">{t('Type at least two letters.')}</p>}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}
@@ -109,10 +110,10 @@ export default function Search() {
           <RowPlaceholders />
         </Placeholders>
       )}
-      {nothing && <p className="text-sm text-muted">Nothing found for “{want}”.</p>}
+      {nothing && <p className="text-sm text-muted">{t('Nothing found for “{q}”.', { q: want })}</p>}
 
       {shown && shown.consoles.length > 0 && (
-        <Section id="found-consoles" title="Consoles">
+        <Section id="found-consoles" title={t('Consoles')}>
           <ul className={listBox}>
             {shown.consoles.map((c) => (
               <li key={c.slug}>
@@ -129,7 +130,7 @@ export default function Search() {
       )}
 
       {shown && shown.games.length > 0 && (
-        <Section id="found-games" title={`Games (${shown.games_total.toLocaleString()})`}>
+        <Section id="found-games" title={t('Games ({n})', { n: formatNumber(shown.games_total) })}>
           <ul className={listBox}>
             {shown.games.map((g) => (
               <li key={`${g.console.slug}/${g.slug}`}>
@@ -139,6 +140,7 @@ export default function Search() {
                     {g.variant && <span className="ml-2 text-xs text-muted">{g.variant}</span>}
                   </span>
                   <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                    <OwnTags g={g} />
                     <Tag title={g.console.name}>{g.console.short_name}</Tag>
                     {g.regions.map((r) => (
                       <Tag key={r} title={AREAS[r]}>
@@ -152,14 +154,17 @@ export default function Search() {
           </ul>
           {shown.games_total > shown.games.length && (
             <p className="text-xs text-muted">
-              The closest {shown.games.length} of {shown.games_total.toLocaleString()}. Add a word to narrow it down.
+              {t('The closest {n} of {total}. Add a word to narrow it down.', {
+                n: formatNumber(shown.games.length),
+                total: formatNumber(shown.games_total),
+              })}
             </p>
           )}
         </Section>
       )}
 
       {shown && shown.series.length > 0 && (
-        <Section id="found-series" title="Series">
+        <Section id="found-series" title={t('Series')}>
           <ul className={listBox}>
             {shown.series.map((s) => (
               <li key={s.slug}>
@@ -174,7 +179,7 @@ export default function Search() {
       )}
 
       {shown && shown.companies.length > 0 && (
-        <Section id="found-companies" title="Companies">
+        <Section id="found-companies" title={t('Companies')}>
           <ul className={listBox}>
             {shown.companies.map((c) => (
               <li key={c.slug}>

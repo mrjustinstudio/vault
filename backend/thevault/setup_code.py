@@ -70,7 +70,7 @@ def announce() -> str:
     """Make sure there's a code and write it to the log, for a fresh install."""
     code = ensure()
     log.warning(
-        "No admin profile yet. To make one, open The Vault and enter this setup code: %s (it's also in %s)",
+        "No admin yet. To make one, open The Vault and enter this setup code: %s (it's also in %s)",
         code,
         path(),
     )

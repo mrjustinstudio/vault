@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api.js';
-import { AREAS, formatSize } from '../format.js';
+import { AREAS, PLAY, formatNumber, formatSize } from '../format.js';
+import { N, labels, t, tp } from '../i18n.js';
 import { useApi } from '../useApi.js';
 import { Waiting } from '../parts.jsx';
-import { pressed } from './GameList.jsx';
+import { pressed } from '../pressed.js';
+import { REQUEST_TAG, requestLines } from '../requests.js';
 import { Cover, IgdbAbout, IgdbFacts } from './GameDetails.jsx';
 
 // One game: its names around the world, what IGDB says about it, and every
@@ -13,50 +15,21 @@ import { Cover, IgdbAbout, IgdbFacts } from './GameDetails.jsx';
 function details(v) {
   return [
     v.regions.join(', '),
-    v.languages.length > 0 && `Languages: ${v.languages.join(', ')}`,
+    v.languages.length > 0 && t('Languages: {list}', { list: v.languages.join(', ') }),
     v.revision,
-    v.serial && `Serial ${v.serial}`,
-    v.discs > 1 && `${v.discs} discs`,
+    v.serial && t('Serial {serial}', { serial: v.serial }),
+    v.discs > 1 && tp(v.discs, '{n} disc', '{n} discs'),
     formatSize(v.size),
-    v.unlicensed && 'Unlicensed',
+    v.unlicensed && t('Unlicensed'),
   ].filter(Boolean);
-}
-
-// How a request made through Requestarr stands, in a word for lists and in
-// full for the game page.
-export const REQUEST_TAG = {
-  pending: 'Asked',
-  approved: 'Approved',
-  downloading: 'Downloading',
-  available: 'Arrived',
-  declined: 'Declined',
-  failed: 'Failed',
-};
-
-export function requestLines(req) {
-  if (!req) return [];
-  const { status, note } = req;
-  const said = {
-    pending: 'Asked for in Requestarr. Waiting for approval.',
-    approved: 'Requestarr approved it. Arcadarr will look for it.',
-    downloading: 'Downloading now.',
-    available: "It's on the server now.",
-    declined: note ? `Requestarr declined it: ${note}` : 'Requestarr declined it.',
-    failed: note
-      ? `Approved, but Requestarr couldn't pass it to Arcadarr: ${note}`
-      : "Approved, but Requestarr couldn't pass it to Arcadarr.",
-  }[status];
-  const lines = said ? [said] : [];
-  if (note && status !== 'declined' && status !== 'failed') lines.push(note);
-  return lines;
 }
 
 // What the person looking has said about this game, and what the server has.
 function serverLine(m, serverMine) {
   if (m.server === 'owned') {
-    return serverMine ? "It's in the server's library, which counts as yours." : "It's on the server, in Arcadarr's library.";
+    return serverMine ? t("It's in the server's library, which counts as yours.") : t("It's on the server, in Arcadarr's library.");
   }
-  if (m.server === 'wanted') return 'Arcadarr is looking for it.';
+  if (m.server === 'wanted') return t('Arcadarr is looking for it.');
   return null;
 }
 
@@ -82,13 +55,13 @@ function Marks({ console: consoleSlug, game, initial, serverMine }) {
   const asked = want ? requestLines(m.request) : [];
 
   return (
-    <section aria-label="Your collection" className="card space-y-2">
+    <section aria-label={t('Your collection')} className="card space-y-2">
       <div className="flex flex-wrap gap-2">
         <button type="button" aria-pressed={own} className={pressed(own)} disabled={busy} onClick={() => set(own ? null : 'own')}>
-          I own this
+          {t('I own this')}
         </button>
         <button type="button" aria-pressed={want} className={pressed(want)} disabled={busy} onClick={() => set(want ? null : 'want')}>
-          I want this
+          {t('I want this')}
         </button>
       </div>
       {line && <p className="text-sm text-muted">{line}</p>}
@@ -106,10 +79,168 @@ function Marks({ console: consoleSlug, game, initial, serverMine }) {
   );
 }
 
+// Which days go with each play status: none for the backlog, a start while
+// playing, and a start and an end once finished or dropped.
+const DAYS = {
+  playing: ['started_on'],
+  finished: ['started_on', 'finished_on'],
+  dropped: ['started_on', 'finished_on'],
+  backlog: [],
+};
+const DAY_LABEL = { started_on: N('Started'), finished_on: { finished: N('Finished'), dropped: N('Stopped') } };
+const today = () => new Date().toLocaleDateString('en-CA');
+
+function keepDays(status, days) {
+  const out = { started_on: null, finished_on: null };
+  for (const k of DAYS[status] || []) out[k] = days[k] || null;
+  return out;
+}
+
+function PlayStatus({ console: consoleSlug, game, initial }) {
+  const [play, setPlay] = useState(initial);
+  const [days, setDays] = useState({ started_on: initial?.started_on || '', finished_on: initial?.finished_on || '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [note, setNote] = useState(null);
+
+  const save = async (status, nextDays) => {
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const body = { status, ...(status ? keepDays(status, nextDays) : { started_on: null, finished_on: null }) };
+      const r = await api(`/consoles/${consoleSlug}/games/${game}/play`, { method: 'PUT', body });
+      setPlay(r.play);
+      setDays({ started_on: r.play?.started_on || '', finished_on: r.play?.finished_on || '' });
+      return true;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const status = play?.status || null;
+  const shown = DAYS[status] || [];
+  const label = (k) => t(k === 'finished_on' ? DAY_LABEL.finished_on[status] : DAY_LABEL[k]);
+  const changed = shown.some((k) => (days[k] || null) !== (play?.[k] || null));
+
+  return (
+    <section aria-label={t('Your play status')} className="card space-y-3">
+      <div role="group" aria-label={t('Play status')} className="flex flex-wrap gap-2">
+        {PLAY.map(([id, name]) => (
+          <button key={id} type="button" aria-pressed={status === id} className={pressed(status === id)} disabled={busy}
+            onClick={() => save(status === id ? null : id, days)}>
+            {t(name)}
+          </button>
+        ))}
+      </div>
+      {shown.length > 0 && (
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await save(status, days)) setNote(t('Saved.'));
+          }}
+        >
+          {shown.map((k) => (
+            <label key={k} className="text-sm">
+              <span className="block text-muted">{label(k)}</span>
+              <input type="date" value={days[k]} max={today()} min="1950-01-01" className="field mt-1 w-auto"
+                onChange={(e) => setDays((d) => ({ ...d, [k]: e.target.value }))} />
+            </label>
+          ))}
+          <button className="btn-quiet" disabled={busy || !changed}>
+            {t('Save days')}
+          </button>
+        </form>
+      )}
+      {note && !changed && (
+        <p role="status" className="text-sm text-ok">
+          {note}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// What each group of related games is called, from IGDB's links.
+const RELATED = labels({
+  edition_of: N('Edition of'),
+  parent: N('Main game'),
+  remake_of: N('Remake of'),
+  remaster_of: N('Remaster of'),
+  port_of: N('Port of'),
+  remakes: N('Remakes'),
+  remasters: N('Remasters'),
+  ports: N('Ports'),
+  editions: N('Other editions'),
+  dlc: N('DLC and expansions'),
+  bundle_games: N('Games in this collection'),
+  bundles: N('Also in these collections'),
+  similar: N('Similar games'),
+});
+
+function RelatedCover({ src }) {
+  const [failed, setFailed] = useState(false);
+  const box = 'h-16 w-[45px] shrink-0 rounded-xs border border-line bg-raised';
+  if (!src || failed) return <span aria-hidden="true" className={box} />;
+  return (
+    <img src={src} alt="" width={90} height={128} loading="lazy" decoding="async" className={`${box} object-cover`}
+      onError={() => setFailed(true)} />
+  );
+}
+
+function RelatedGames({ groups }) {
+  if (!groups || groups.length === 0) return null;
+  const covers = groups.some((grp) => grp.games.some((x) => x.cover));
+  return (
+    <section className="space-y-4" aria-labelledby="related-title">
+      <h3 id="related-title" className="font-medium">
+        {t('Related games')}
+      </h3>
+      {groups.map((grp) => (
+        <div key={grp.kind} className="space-y-2">
+          <h4 className="shelfmark">{RELATED[grp.kind] || grp.kind}</h4>
+          <ul className="grid gap-2 sm:grid-cols-2" aria-label={RELATED[grp.kind] || grp.kind}>
+            {grp.games.map((x) => (
+              <li key={`${x.console.slug}/${x.slug}`}>
+                <Link to={`/consoles/${x.console.slug}/games/${x.slug}`}
+                  className="flex min-h-[44px] items-center gap-3 rounded-lg border border-line bg-panel px-3 py-2 hover:bg-raised">
+                  {covers && <RelatedCover src={x.cover} />}
+                  <span className="min-w-0">
+                    <span className="block break-words">{x.title}</span>
+                    <span className="block text-xs text-muted">
+                      {[x.console.name, x.variant].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <p className="text-xs text-muted">{t('Links from IGDB, for games The Vault has.')}</p>
+    </section>
+  );
+}
+
+// The server says which part of the address it doesn't know, in the
+// language the page asked for (its words match the website's: i18n.test).
+function noConsole(error) {
+  return error === 'No such console.' || error === t('No such console.');
+}
+
 export default function GamePage() {
   const { slug, game } = useParams();
-  const { data: g, error } = useApi(`/consoles/${slug}/games/${game}`);
-  if (!g) return <Waiting error={error} />;
+  const { data: g, error, status, details: problem, reload } = useApi(`/consoles/${slug}/games/${game}`);
+  if (!g) return <Waiting error={error} details={problem} onRetry={reload} status={status} what={noConsole(error) ? 'console' : 'game'} />;
 
   return (
     <article className="space-y-6">
@@ -121,13 +252,13 @@ export default function GamePage() {
               {g.console.name}
             </Link>
           </p>
-          <h2 className="mt-1 text-2xl font-semibold break-words">{g.title}</h2>
+          <h1 className="mt-1 text-2xl font-semibold break-words">{g.title}</h1>
           {g.variant && <p className="text-sm text-muted">{g.variant}</p>}
           {g.other_names.length > 0 && (
             <ul className="mt-2 space-y-0.5 text-sm text-muted">
               {g.other_names.map((n) => (
                 <li key={n.region}>
-                  Called <span className="text-ink">{n.title}</span> in {AREAS[n.region]}
+                  {t('Called {title} in {area}', { title: <span className="text-ink">{n.title}</span>, area: AREAS[n.region] })}
                 </li>
               ))}
             </ul>
@@ -143,32 +274,55 @@ export default function GamePage() {
         serverMine={g.server_games_mine}
       />
 
+      <PlayStatus key={`play ${g.console.slug}/${g.slug}`} console={g.console.slug} game={g.slug} initial={g.play} />
+
       <dl className="card grid gap-x-8 gap-y-3 py-3 text-sm sm:grid-cols-2">
         <div>
-          <dt className="text-muted">Came out in</dt>
-          <dd>{g.regions.length > 0 ? g.regions.map((r) => AREAS[r]).join(', ') : 'Other regions only'}</dd>
+          <dt className="text-muted">{t('Came out in')}</dt>
+          <dd>{g.regions.length > 0 ? g.regions.map((r) => AREAS[r]).join(', ') : t('Other regions only')}</dd>
         </div>
         {g.unlicensed && (
           <div>
-            <dt className="text-muted">License</dt>
-            <dd>Sold without the console maker&apos;s license</dd>
+            <dt className="text-muted">{t('License')}</dt>
+            <dd>{t("Sold without the console maker's license")}</dd>
           </div>
         )}
         <IgdbFacts igdb={g.igdb} />
+        {g.also_on && g.also_on.length > 0 && (
+          <div className="min-w-0 sm:col-span-2">
+            <dt className="text-muted">{t('Also on')}</dt>
+            <dd>
+              <ul className="flex flex-wrap gap-x-4" aria-label={t('The same game on other consoles')}>
+                {g.also_on.map((o) => (
+                  <li key={`${o.console.slug}/${o.slug}`}>
+                    <Link to={`/consoles/${o.console.slug}/games/${o.slug}`}
+                      className="tap underline decoration-line underline-offset-2 hover:text-copper">
+                      {o.console.name}
+                    </Link>
+                    {(o.title !== g.title || o.variant) && (
+                      <span className="text-muted"> ({[o.title !== g.title && o.title, o.variant].filter(Boolean).join(', ')})</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
       </dl>
 
       <IgdbAbout igdb={g.igdb} title={g.title} />
 
+      <RelatedGames groups={g.related} />
+
       {!g.listed && (
         <p className="card text-sm text-muted">
-          An older game list had this game, but the current one doesn&apos;t. It stays here so nothing marked on it is
-          lost.
+          {t("An older game list had this game, but the current one doesn't. It stays here so nothing marked on it is lost.")}
         </p>
       )}
 
       <section className="space-y-2" aria-labelledby="versions-title">
         <h3 id="versions-title" className="font-medium">
-          Versions ({g.versions.length})
+          {t('Versions ({n})', { n: formatNumber(g.versions.length) })}
         </h3>
         <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
           {g.versions.map((v, i) => (
@@ -178,7 +332,7 @@ export default function GamePage() {
             </li>
           ))}
         </ul>
-        <p className="text-xs text-muted">From the {g.source} list.</p>
+        <p className="text-xs text-muted">{t('From the {source} list.', { source: g.source })}</p>
       </section>
     </article>
   );

@@ -19,9 +19,10 @@ from .. import connections
 from ..auth import require_admin
 from ..db import get_session
 from ..models import User
-from ..services import igdb, library, requesting, runner
+from ..services import events, igdb, library, requesting, runner
 from ..sources import http as net
 from ..sources import igdb as igdb_source
+from ..words import tr
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/connections", tags=["connections"])
@@ -55,6 +56,12 @@ def _all() -> dict:
     }
 
 
+def _sentence(e: Exception) -> str:
+    """The check's message as a sentence, so "Nothing was saved." reads after it."""
+    text = tr(str(e).strip())
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
 @router.get("")
 def read(_: User = Depends(require_admin)) -> dict:
     return _all()
@@ -69,9 +76,11 @@ def set_contact(
     # codeql[py/polynomial-redos]
     if value and not connections.CONTACT_RE.match(value):
         raise HTTPException(
-            status_code=422, detail="Give an email address, or a web address starting with https://."
+            status_code=422, detail=tr("Give an email address, or a web address starting with https://.")
         )
     connections.save_contact(db, value or None)
+    events.record(db, "connection.contact", by=admin)
+    db.commit()
     log.info("Wikimedia contact %s by profile %s", "saved" if value else "cleared", admin.id)
     return _all()
 
@@ -86,28 +95,34 @@ def save_igdb(
     client_id = (body.client_id or "").strip() or now.client_id
     secret = (body.client_secret or "").strip() or now.secret
     if not client_id or not secret:
-        raise HTTPException(status_code=422, detail="Give the Twitch app's Client ID and its secret.")
+        raise HTTPException(status_code=422, detail=tr("Give the Twitch app's Client ID and its secret."))
     if not connections.TWITCH_RE.match(client_id) or not connections.TWITCH_RE.match(secret):
         raise HTTPException(
             status_code=422,
-            detail="Those don't look like a Client ID and secret. Paste them again, without spaces.",
+            detail=tr("Those don't look like a Client ID and secret. Paste them again, without spaces."),
         )
     try:
         said = igdb_source.check(client_id, secret)
     except (igdb_source.Refused, igdb_source.BadQuery, net.SourceError) as e:
         log.info("IGDB connection not saved: the check failed")
-        raise HTTPException(status_code=400, detail=f"{e} Nothing was saved.") from e
+        raise HTTPException(
+            status_code=400, detail=tr("{problem} Nothing was saved.", problem=_sentence(e))
+        ) from e
     connections.save_igdb(db, client_id, secret)
+    events.record(db, "connection.save", by=admin, target="IGDB")
+    db.commit()
     log.info("IGDB connection saved by profile %s", admin.id)
     started = runner.start(igdb.SOURCE) is not None
-    then = " Game details are loading now; Settings > Game data shows how far along." if started else ""
-    return {**_all(), "detail": f"{said} Saved.{then}"}
+    then = tr("Game details are loading now; Settings > Game data shows how far along.") if started else ""
+    return {**_all(), "detail": " ".join(x for x in (said, tr("Saved."), then) if x)}
 
 
 @router.delete("/igdb")
 def forget_igdb(admin: User = Depends(require_admin), db: Session = Depends(get_session)) -> dict:
     connections.forget(db, connections.IGDB)
     igdb_source.forget_signins()
+    events.record(db, "connection.remove", by=admin, target="IGDB")
+    db.commit()
     log.info("IGDB connection removed from the page by profile %s", admin.id)
     return _all()
 
@@ -124,12 +139,14 @@ def check_and_save(
     url = (body.url or "").strip().rstrip("/") or now.url
     key = (body.api_key or "").strip() or now.key
     if not url or not key:
-        raise HTTPException(status_code=422, detail=f"Give {name}'s address and its key.")
+        raise HTTPException(status_code=422, detail=tr("Give {name}'s address and its key.", name=name))
     if not connections.URL_RE.match(url):
-        raise HTTPException(status_code=422, detail="The address should look like http://192.168.1.10:6502.")
+        raise HTTPException(
+            status_code=422, detail=tr("The address should look like http://192.168.1.10:6502.")
+        )
     if not connections.KEY_RE.match(key):
         raise HTTPException(
-            status_code=422, detail="That doesn't look like a key. Paste it again, without spaces."
+            status_code=422, detail=tr("That doesn't look like a key. Paste it again, without spaces.")
         )
     try:
         if service == "arcadarr":
@@ -138,10 +155,14 @@ def check_and_save(
             said = requesting.check(url, key, admin)
     except (library.Refused, requesting.Problem, net.SourceError) as e:
         log.info("%s connection not saved: the check failed", name)
-        raise HTTPException(status_code=400, detail=f"{e} Nothing was saved.") from e
+        raise HTTPException(
+            status_code=400, detail=tr("{problem} Nothing was saved.", problem=_sentence(e))
+        ) from e
     connections.save(db, service, url, key)
+    events.record(db, "connection.save", by=admin, target=name)
+    db.commit()
     log.info("%s connection saved by profile %s", name, admin.id)
-    return {**_all(), "detail": f"{said} Saved."}
+    return {**_all(), "detail": f"{said} {tr('Saved.')}"}
 
 
 @router.delete("/{service}")
@@ -149,5 +170,7 @@ def forget(
     service: Service, admin: User = Depends(require_admin), db: Session = Depends(get_session)
 ) -> dict:
     connections.forget(db, service)
+    events.record(db, "connection.remove", by=admin, target=NAMES[service])
+    db.commit()
     log.info("%s connection removed from the page by profile %s", NAMES[service], admin.id)
     return _all()

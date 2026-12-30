@@ -167,13 +167,21 @@ def test_own_and_want_marks(app, admin_client, arcadarr):
 
     r = kid.put("/api/consoles/nes/games/super-mario-bros/mark", json={"mark": "own"})
     assert r.status_code == 200
-    assert r.json() == {"mark": "own", "server": None, "owned": True, "wanted": False, "request": None}
+    assert r.json() == {
+        "mark": "own",
+        "server": None,
+        "owned": True,
+        "wanted": False,
+        "request": None,
+        "play": None,
+    }
     assert kid.put("/api/consoles/nes/games/the-legend-of-zelda/mark", json={"mark": "want"}).json() == {
         "mark": "want",
         "server": "wanted",
         "owned": False,
         "wanted": True,
         "request": None,
+        "play": None,
     }
     assert kid.put("/api/consoles/ps1/games/final-fantasy-vii/mark", json={"mark": "own"}).status_code == 200
 
@@ -240,7 +248,7 @@ def test_a_wrong_key_or_no_answer(admin_client, arcadarr, monkeypatch):
     with SessionLocal() as db:
         run = db.get(LoadRun, library.run())
         assert run.ok is False
-        assert run.error == "arcadarr.test couldn't be reached (ConnectError), 4 tries"
+        assert run.error == "arcadarr.test couldn't be reached (ConnectError) (tried 4 times)"
         assert KEY not in (run.error or "") + (run.problems or "")
 
 

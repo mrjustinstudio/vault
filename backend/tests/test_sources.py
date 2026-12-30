@@ -120,7 +120,7 @@ def test_busy_servers_are_retried_after_the_wait_they_ask_for(monkeypatch):
 def test_a_server_that_stays_busy_gives_up(monkeypatch):
     monkeypatch.setattr(net, "sleep", lambda s: None)
     net.TRANSPORT = httpx.MockTransport(lambda request: httpx.Response(502))
-    with net.client() as http, pytest.raises(net.SourceError, match="answered 502, 4 tries"):
+    with net.client() as http, pytest.raises(net.SourceError, match=r"answered 502 \(tried 4 times\)"):
         net.get(http, "https://query.wikidata.org/sparql")
 
 

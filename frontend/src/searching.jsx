@@ -3,6 +3,7 @@
 // a line names the search; then pulsing placeholders shaped like the
 // results, then a line when it takes long. With reduced motion on nothing
 // moves, but the words stay.
+import { t } from './i18n.js';
 
 function Spinner() {
   return (
@@ -31,7 +32,7 @@ export function SearchBox({ label, busy, onSearch, className = '', ...input }) {
         {busy && (
           <>
             <Spinner />
-            Searching…
+            {t('Searching…')}
           </>
         )}
       </span>
@@ -46,9 +47,9 @@ export function SearchBox({ label, busy, onSearch, className = '', ...input }) {
 export function Placeholders({ words, waiting, slow, children }) {
   return (
     <div className="space-y-2">
-      {words ? <p className="text-sm">Searching for “{words}”…</p> : <p className="text-sm text-muted">Loading…</p>}
+      {words ? <p className="text-sm">{t('Searching for “{words}”…', { words })}</p> : <p className="text-sm text-muted">{t('Loading…')}</p>}
       <p role="status" className={words && slow ? 'text-sm' : 'sr-only'}>
-        {words && slow && 'Still looking. Some searches take a little longer.'}
+        {words && slow && t('Still looking. Some searches take a little longer.')}
       </p>
       {(words || waiting) && (
         <div

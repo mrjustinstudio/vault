@@ -25,13 +25,14 @@ from ..models import Company, Console, LoadRun, Picture, Series, utcnow
 from ..sources import commons, wikidata, wikipedia
 from ..sources import http as net
 from ..text import slugify
+from ..words import keep
 
 log = logging.getLogger(__name__)
 
 SOURCE = "reference"
 PICTURE_DIR = "pictures"
 EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
-NO_CONTACT = (
+NO_CONTACT = keep(
     "Wikimedia asks for a way to reach whoever runs this copy. Set THEVAULT_CONTACT to an email "
     "address or website, restart The Vault, and try again."
 )

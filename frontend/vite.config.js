@@ -11,6 +11,9 @@ export default defineConfig({
       '/api': 'http://localhost:6809',
     },
   },
+  // Links relative to the page's <base>, which the server sets to the site's
+  // root, so the same build works at / and under a sub-path.
+  base: './',
   build: {
     outDir: '../backend/thevault/static',
     emptyOutDir: true,

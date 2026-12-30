@@ -11,10 +11,10 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from thevault import models, passwords, setup_code  # noqa: E402, F401
+from thevault import migrations, models, passwords, setup_code  # noqa: E402, F401
 from thevault.db import Base, engine  # noqa: E402
 from thevault.main import create_app  # noqa: E402
-from thevault.services import reference, runner  # noqa: E402
+from thevault.services import backups, reference, runner  # noqa: E402
 from thevault.sources import http as net  # noqa: E402
 
 from .fake_wiki import FakeWiki  # noqa: E402
@@ -39,7 +39,12 @@ def _no_network(request: httpx.Request) -> httpx.Response:
 def fresh_db():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    # The tables are the models' own, so the database is up to date: an
+    # app start in a test then doesn't upgrade it (or back it up first).
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f"PRAGMA user_version = {migrations.LATEST}")
     shutil.rmtree(reference.picture_dir(), ignore_errors=True)
+    shutil.rmtree(backups.folder(), ignore_errors=True)
     setup_code.clear()
     yield
 

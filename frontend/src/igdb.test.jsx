@@ -77,6 +77,53 @@ const megaMan = {
 };
 
 describe('IGDB on a game page', () => {
+  it('groups related games from IGDB, linked to their pages', async () => {
+    const snes = { slug: 'snes', name: 'Super Nintendo Entertainment System', short_name: 'SNES' };
+    const nes = megaMan.console;
+    mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/mega-man': {
+        ...megaMan,
+        related: [
+          { kind: 'remakes', games: [{ slug: 'mega-man-x', title: 'Mega Man X', variant: null, console: snes, cover: '/api/pictures/igdb/cover_small/cox.jpg' }] },
+          { kind: 'similar', games: [{ slug: 'contra', title: 'Contra', variant: 'Rev 1', console: nes, cover: null }] },
+        ],
+      },
+    });
+    renderAt('/consoles/nes/games/mega-man');
+    const section = await screen.findByRole('region', { name: 'Related games' });
+    const remakes = within(section).getByRole('list', { name: 'Remakes' });
+    expect(within(remakes).getByRole('link', { name: /Mega Man X/ })).toHaveAttribute('href', '/consoles/snes/games/mega-man-x');
+    const similar = within(section).getByRole('list', { name: 'Similar games' });
+    expect(within(similar).getByRole('link', { name: /Contra/ })).toHaveTextContent('Nintendo Entertainment System · Rev 1');
+  });
+
+  it('links makers and series to their pages, and the same game on other consoles', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/mega-man': {
+        ...megaMan,
+        igdb: { ...details, series: ['Mega Man', 'Rockman Classics'], links: { companies: { Capcom: 'capcom' }, series: { 'Mega Man': 'mega-man' } } },
+        also_on: [
+          { console: { slug: 'ps1', name: 'PlayStation', short_name: 'PS1' }, slug: 'mega-man', title: 'Mega Man', variant: null },
+          { console: { slug: 'gb', name: 'Game Boy', short_name: 'GB' }, slug: 'mega-man-dr-wilys-revenge', title: "Mega Man: Dr. Wily's Revenge", variant: null },
+        ],
+      },
+    });
+    renderAt('/consoles/nes/games/mega-man');
+    const developer = (await screen.findByText('Developer')).nextSibling;
+    expect(within(developer).getByRole('link', { name: 'Capcom' })).toHaveAttribute('href', '/companies/capcom');
+    const publishers = screen.getByText('Publishers').nextSibling;
+    expect(publishers).toHaveTextContent('Capcom, Nintendo');
+    expect(within(publishers).queryByRole('link', { name: 'Nintendo' })).not.toBeInTheDocument();
+    const series = screen.getByText('Series').nextSibling;
+    expect(within(series).getByRole('link', { name: 'Mega Man' })).toHaveAttribute('href', '/series/mega-man');
+    expect(within(series).getByRole('link', { name: 'Rockman Classics' })).toHaveAttribute('href', '/search?q=Rockman%20Classics');
+    const others = screen.getByRole('list', { name: 'The same game on other consoles' });
+    expect(within(others).getByRole('link', { name: 'PlayStation' })).toHaveAttribute('href', '/consoles/ps1/games/mega-man');
+    expect(within(others).getByRole('link', { name: 'Game Boy' }).parentElement).toHaveTextContent("Game Boy (Mega Man: Dr. Wily's Revenge)");
+  });
+
   it('shows the details, cover, screenshots and trailers', async () => {
     mockFetch({ ...signedIn, 'GET /api/consoles/nes/games/mega-man': megaMan });
     renderAt('/consoles/nes/games/mega-man');
@@ -200,7 +247,7 @@ describe('IGDB on Settings', () => {
     expect(within(form).getByLabelText('Client secret')).toHaveAttribute('type', 'password');
     await user.type(id, 'abcdefghij0123456789klmnopqrst');
     await user.type(within(form).getByLabelText('Client secret'), 'pasted-secret-0123');
-    await user.click(within(form).getByRole('button', { name: 'Check and save' }));
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
     expect(await within(card).findByRole('status')).toHaveTextContent('Game details are loading now.');
     expect(bodyOf(fetchMock, 'PUT', '/api/connections/igdb')).toEqual({
       client_id: 'abcdefghij0123456789klmnopqrst',
@@ -235,7 +282,7 @@ describe('IGDB on Settings', () => {
         return reply(200, { pictures, cache: { files: 0, bytes: 0 } });
       },
     });
-    render(<DataCard />);
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
     const user = userEvent.setup();
     const card = await screen.findByRole('region', { name: 'Game details from IGDB' });
     expect(within(card).getByText('650 of 700 games have details')).toBeInTheDocument();

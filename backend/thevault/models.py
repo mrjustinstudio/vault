@@ -1,8 +1,18 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -44,11 +54,14 @@ class User(Base):
     # means the default: yes for admins (the server's owner), no for others.
     server_games_mine: Mapped[bool | None] = mapped_column(Boolean, default=None)
     # The Requestarr profile this person is linked to (set by an admin on
-    # Profiles); None means "I want this" sends no requests for them.
+    # Users); None means "I want this" sends no requests for them.
     requestarr_name: Mapped[str | None] = mapped_column(String(64), default=None)
     # Requestarr's mark for that exact profile ("user_ref"): it changes when a
     # profile is removed and made again under the same name.
     requestarr_ref: Mapped[str | None] = mapped_column(String(32), default=None)
+    # The language the pages come in (en, es, fr, de, pt-BR); None follows
+    # the browser's.
+    language: Mapped[str | None] = mapped_column(String(16), default=None)
 
     @property
     def is_admin(self) -> bool:
@@ -318,3 +331,73 @@ class IgdbImage(Base):
     image_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     igdb_id: Mapped[int] = mapped_column(ForeignKey("igdb_games.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(16))  # "cover" or "screenshot"
+
+
+class ApiKey(Base):
+    """A key for The Vault's own API, sent as the X-Api-Key header. Only its
+    SHA-256 is kept; the key itself is shown once, when an admin makes it.
+    It acts as the profile that made it, and goes when that profile does."""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    # The first characters, so a key can be told apart without showing it.
+    prefix: Mapped[str] = mapped_column(String(16))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class IgdbRelated(Base):
+    """How an IGDB game we keep points at another IGDB game: similar, its
+    DLC, a remake or port, a bundle it is in, the game it is an edition or
+    DLC of. The other game may be one we don't have."""
+
+    __tablename__ = "igdb_related"
+
+    igdb_id: Mapped[int] = mapped_column(ForeignKey("igdb_games.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    other_id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+
+
+PLAY_STATUSES = ("playing", "finished", "backlog", "dropped")
+
+
+class Play(Base):
+    """Where one person is with one game: playing, finished, in the backlog or
+    dropped, with the days they started and finished. Apart from own/want:
+    someone can finish a game they borrowed. Private to each profile."""
+
+    __tablename__ = "plays"
+    __table_args__ = (UniqueConstraint("user_id", "game_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(10))
+    started_on: Mapped[date | None] = mapped_column(Date, default=None)
+    finished_on: Mapped[date | None] = mapped_column(Date, default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Event(Base):
+    """One thing that happened, for System > Events: when, who did it, what
+    (an action code such as "user.add") and to what. The page turns the code
+    into words in the reader's language. Kept 90 days. When someone is
+    removed, their name is taken out of every event (who and target)."""
+
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None, index=True
+    )
+    who: Mapped[str | None] = mapped_column(String(64), default=None)
+    action: Mapped[str] = mapped_column(String(40))
+    target_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None, index=True
+    )
+    target: Mapped[str | None] = mapped_column(String(200), default=None)

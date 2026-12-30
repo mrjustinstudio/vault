@@ -284,7 +284,7 @@ describe("A console's game list at work", () => {
   it('clears "Nothing found" at once for new words, and when Search is pressed again', async () => {
     server({ '/api/consoles/nes': nes, [url]: list('Mega Man'), [`${url}&q=zzzz`]: list() });
     await open('/consoles/nes');
-    const box = screen.getByRole('searchbox');
+    const box = screen.getByRole('searchbox', { name: "Search this console's games" });
     type(box, 'zzzz');
     await pass(400);
     expect(screen.getByText('Nothing found for “zzzz”.')).toBeInTheDocument();
@@ -305,7 +305,7 @@ describe("A console's game list at work", () => {
     fireEvent.click(screen.getByRole('button', { name: 'North America 2' }));
     expect(screen.getByText('Loading…')).toBeInTheDocument();
     expect(screen.getByText('Mega Man')).toBeInTheDocument();
-    expect(says(screen.getByRole('searchbox'))).toBe('');
+    expect(says(screen.getByRole('searchbox', { name: "Search this console's games" }))).toBe('');
     await pass(150);
     expect(screen.queryByText('Mega Man')).not.toBeInTheDocument();
     expect(placeholders()).toBeInTheDocument();
@@ -315,7 +315,7 @@ describe("A console's game list at work", () => {
     server({ '/api/consoles/nes': nes, [url]: { ...list('Mega Man'), total: 2 }, [`${url}&q=met`]: list('Metroid') });
     await open('/consoles/nes');
     fireEvent.click(screen.getByRole('button', { name: 'Show more (1 left)' }));
-    type(screen.getByRole('searchbox'), 'met');
+    type(screen.getByRole('searchbox', { name: "Search this console's games" }), 'met');
     await pass(400);
     expect(screen.getByText('Metroid')).toBeInTheDocument();
     await answer(`${url}&offset=1`, list('Tetris'));
@@ -325,7 +325,7 @@ describe("A console's game list at work", () => {
   it("shows what went wrong instead of the last search's list", async () => {
     server({ '/api/consoles/nes': nes, [url]: list('Mega Man') });
     await open('/consoles/nes');
-    type(screen.getByRole('searchbox'), 'met');
+    type(screen.getByRole('searchbox', { name: "Search this console's games" }), 'met');
     await pass(300);
     await answer(`${url}&q=met`, { detail: 'The list broke.' }, 500);
     expect(screen.getByRole('alert')).toHaveTextContent('The list broke.');

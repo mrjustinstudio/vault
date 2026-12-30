@@ -1,0 +1,386 @@
+"""Bringing a person's games over in a CSV file, and taking them away again.
+The rules: a preview first, nothing added without a yes and only to the
+person's own list, a backup first, and no doubles."""
+
+from __future__ import annotations
+
+import csv
+import io
+
+from thevault import models
+from thevault.db import SessionLocal
+from thevault.services import backups, importing, requesting
+
+from .conftest import client_for, make_user, sign_in
+
+CONSOLES = (
+    ("nes", "Nintendo Entertainment System", "NES", "Nintendo"),
+    ("snes", "Super Nintendo Entertainment System", "SNES", "Nintendo"),
+    ("md", "Mega Drive / Genesis", "Genesis", "Sega"),
+    ("ps1", "PlayStation", "PS1", "Sony"),
+    ("gb", "Game Boy", "GB", "Nintendo"),
+)
+GAMES = (
+    ("nes", "smb", "Super Mario Bros.", None),
+    ("nes", "deadly", "=Deadly Towers", None),
+    ("snes", "zelda", "Legend of Zelda, The - A Link to the Past", None),
+    ("md", "sonic", "Sonic the Hedgehog", None),
+    ("ps1", "ff7", "Final Fantasy VII", None),
+    ("gb", "tetris", "Tetris", None),
+    # The same name twice: the person chooses, or the variant column does.
+    ("gb", "pinball", "Pinball", "Rev 1"),
+    ("gb", "pinball-2", "Pinball", "Rev 2"),
+)
+
+
+def add_games() -> dict[str, int]:
+    ids = {}
+    with SessionLocal() as db:
+        consoles = {}
+        for slug, name, short, maker in CONSOLES:
+            c = models.Console(
+                slug=slug, name=name, short_name=short, kind="home", generation=3, maker_name=maker
+            )
+            db.add(c)
+            db.flush()
+            consoles[slug] = c.id
+        for console, slug, title, variant in GAMES:
+            g = models.Game(
+                console_id=consoles[console],
+                list_key=slug,
+                slug=slug,
+                title=title,
+                variant=variant,
+                sort_title=title.lower(),
+                regions="USA",
+                in_na=True,
+                source="nointro",
+            )
+            db.add(g)
+            db.flush()
+            ids[slug] = g.id
+        db.commit()
+    return ids
+
+
+def preview(c, text: str):
+    return c.post(
+        "/api/me/import/preview", content=text.encode("utf-8"), headers={"Content-Type": "text/csv"}
+    )
+
+
+def save(c, rows: list[dict], choose: dict[int, int] | None = None):
+    """Save every matched row, and chosen ones for rows that fit several."""
+    items = []
+    for r in rows:
+        if r["state"] == "matched" or (r["state"] == "choose" and choose and r["line"] in choose):
+            gid = r["games"][0] if r["state"] == "matched" else choose[r["line"]]
+            items.append(
+                {
+                    "game_id": gid,
+                    "mark": r["mark"],
+                    "play": r["play"],
+                    "started_on": r["started_on"],
+                    "finished_on": r["finished_on"],
+                }
+            )
+    return c.post("/api/me/import/save", json={"items": items})
+
+
+def mine(user_name: str) -> dict:
+    with SessionLocal() as db:
+        u = db.query(models.User).filter_by(username=user_name).one()
+        marks = {
+            db.get(models.Game, m.game_id).slug: m.status
+            for m in db.query(models.Mark).filter_by(user_id=u.id)
+        }
+        plays = {
+            db.get(models.Game, p.game_id).slug: p.status
+            for p in db.query(models.Play).filter_by(user_id=u.id)
+        }
+    return {"marks": marks, "plays": plays}
+
+
+def test_the_example_file_matches_and_saves_on_my_profile(admin_client, monkeypatch):
+    add_games()
+    monkeypatch.setattr(
+        requesting, "ask", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked Requestarr"))
+    )
+    r = admin_client.get("/api/me/import/example.csv")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    assert "attachment" in r.headers["content-disposition"]
+    assert r.text.startswith("\ufeffplatform,name,variant,mark,play_status,started_on,finished_on\r\n")
+
+    p = preview(admin_client, r.text)
+    assert p.status_code == 200
+    body = p.json()
+    assert body["counts"] == {"matched": 5, "choose": 0, "not_found": 0, "skipped": 0}
+    # Nothing is saved by a preview.
+    assert mine("Boss") == {"marks": {}, "plays": {}}
+    assert body["games"][str(body["rows"][0]["games"][0])]["title"] == "Super Mario Bros."
+
+    s = save(admin_client, body["rows"])
+    assert s.status_code == 200
+    assert s.json()["saved"] == 5
+    assert s.json()["backup"].endswith("-before-import.zip")
+    assert mine("Boss") == {
+        "marks": {"smb": "own", "zelda": "own", "sonic": "own", "ff7": "want"},
+        "plays": {"smb": "finished", "zelda": "playing", "tetris": "finished"},
+    }
+    with SessionLocal() as db:
+        smb = db.query(models.Play).join(models.Game).filter(models.Game.slug == "smb").one()
+        assert smb.finished_on.isoformat() == "1999-12-25"
+        event = db.query(models.Event).filter_by(action="account.import").one()
+        assert (event.who, event.target) == ("Boss", "5")
+    kinds = admin_client.get("/api/backups").json()
+    assert kinds["kinds"]["before-import"] == "Before an import"
+    assert [b["kind"] for b in kinds["backups"]] == ["before-import"]
+
+
+def test_a_list_from_another_app_is_owned_games(admin_client):
+    add_games()
+    text = (
+        "Name;Platforms;CompletionStatus;Favorite\n"
+        "Final Fantasy VII;Sony PlayStation;Beaten;True\n"
+        "Sonic the Hedgehog;Sega Genesis;Abandoned;False\n"
+        "Tetris (World) (Rev 1);Nintendo Game Boy;Plan to Play;False\n"
+        "The Legend of Zelda: A Link to the Past;Super Famicom, Super Nintendo;;False\n"
+        "Halo;PC (Windows);Playing;False\n"
+        "Nope;Nintendo Entertainment System;Not Played;False\n"
+        "Super Mario Bros.;NES;Some status I made up;False\n"
+    )
+    rows = preview(admin_client, text).json()["rows"]
+    states = [(r["name"], r["state"], r["reason"], r["mark"], r["play"]) for r in rows]
+    assert states == [
+        ("Final Fantasy VII", "matched", None, "own", "finished"),
+        ("Sonic the Hedgehog", "matched", None, "own", "dropped"),
+        ("Tetris (World) (Rev 1)", "matched", None, "own", "backlog"),
+        ("The Legend of Zelda: A Link to the Past", "matched", None, "own", None),
+        ("Halo", "not_found", "platform", "own", "playing"),
+        ("Nope", "not_found", "name", "own", "backlog"),
+        # An unknown status still brings the game, and says why its status didn't come.
+        ("Super Mario Bros.", "matched", "play", "own", None),
+    ]
+
+
+def test_played_on_hold_and_incomplete_come_with_no_play_status(admin_client):
+    # Backlog would say these are still to be played; none of ours fits, so none is set.
+    add_games()
+    text = (
+        "Name;Platforms;CompletionStatus\n"
+        "Final Fantasy VII;Sony PlayStation;Played\n"
+        "Sonic the Hedgehog;Sega Genesis;On Hold\n"
+        "Super Mario Bros.;NES;incomplete\n"
+    )
+    rows = preview(admin_client, text).json()["rows"]
+    got = [(r["name"], r["state"], r["reason"], r["mark"], r["play"], r["said"]) for r in rows]
+    assert got == [
+        ("Final Fantasy VII", "matched", "no_status", "own", None, "Played"),
+        ("Sonic the Hedgehog", "matched", "no_status", "own", None, "On Hold"),
+        ("Super Mario Bros.", "matched", "no_status", "own", None, "incomplete"),
+    ]
+    assert save(admin_client, rows).json()["saved"] == 3
+    assert mine("Boss") == {"marks": {"ff7": "own", "sonic": "own", "smb": "own"}, "plays": {}}
+    # With an empty mark there's nothing left to add, so the row is left out.
+    left = preview(admin_client, "platform,name,mark,play_status\nNES,Super Mario Bros.,,Played\n").json()
+    assert (left["rows"][0]["state"], left["rows"][0]["reason"]) == ("skipped", "nothing")
+
+
+def test_rows_that_fit_several_games_are_for_me_to_choose(admin_client, monkeypatch):
+    ids = add_games()
+    rows = preview(admin_client, "platform,name,variant\nGame Boy,Pinball,\nGame Boy,Pinball,Rev 2\n").json()[
+        "rows"
+    ]
+    assert rows[0]["state"] == "choose"
+    assert sorted(rows[0]["games"]) == sorted([ids["pinball"], ids["pinball-2"]])
+    assert rows[1]["state"] == "matched" and rows[1]["games"] == [ids["pinball-2"]]
+    # Unchosen ones aren't saved; the chosen one is.
+    assert save(admin_client, rows, choose={rows[0]["line"]: ids["pinball"]}).json()["saved"] == 2
+    assert mine("Boss")["marks"] == {"pinball": "own", "pinball-2": "own"}
+
+
+def test_importing_twice_makes_no_doubles_and_keeps_what_i_set(admin_client):
+    add_games()
+    admin_client.put("/api/consoles/nes/games/smb/mark", json={"mark": "want"})
+    admin_client.put("/api/consoles/ps1/games/ff7/mark", json={"mark": "own"})
+    admin_client.put(
+        "/api/consoles/gb/games/tetris/play",
+        json={"status": "dropped", "started_on": None, "finished_on": None},
+    )
+    text = (
+        "platform,name,mark,play_status\n"
+        "NES,Super Mario Bros.,own,\n"  # want -> own: they got it
+        "PS1,Final Fantasy VII,want,\n"  # own stays own
+        "GB,Tetris,,finished\n"  # their own status stays
+        "Genesis,Sonic the Hedgehog,own,playing\n"
+        "Genesis,Sonic the Hedgehog,want,\n"  # the same game twice in one file
+    )
+    rows = preview(admin_client, text).json()["rows"]
+    first = save(admin_client, rows).json()
+    assert (first["saved"], first["same"], first["kept"]) == (2, 0, 2)
+    assert mine("Boss") == {
+        "marks": {"smb": "own", "ff7": "own", "sonic": "own"},
+        "plays": {"tetris": "dropped", "sonic": "playing"},
+    }
+    again = save(admin_client, preview(admin_client, text).json()["rows"]).json()
+    assert (again["saved"], again["same"], again["kept"]) == (0, 2, 2)
+    with SessionLocal() as db:
+        assert db.query(models.Mark).count() == 3
+
+
+def test_my_list_exports_as_csv_and_reads_back(admin_client):
+    add_games()
+    admin_client.put("/api/consoles/nes/games/deadly/mark", json={"mark": "own"})
+    admin_client.put("/api/consoles/gb/games/pinball-2/mark", json={"mark": "want"})
+    admin_client.put(
+        "/api/consoles/gb/games/tetris/play",
+        json={"status": "finished", "started_on": "2020-01-02", "finished_on": "2020-02-03"},
+    )
+    r = admin_client.get("/api/me/export.csv")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    rows = list(csv.reader(io.StringIO(r.text.lstrip("\ufeff"))))
+    assert rows[0] == list(importing.COLUMNS)
+    # A name that starts like a formula is written so a spreadsheet won't run it.
+    assert ["Nintendo Entertainment System", "'=Deadly Towers", "", "own", "", "", ""] in rows
+    assert ["Game Boy", "Tetris", "", "", "finished", "2020-01-02", "2020-02-03"] in rows
+    assert ["Game Boy", "Pinball", "Rev 2", "want", "", "", ""] in rows
+
+    back = preview(admin_client, r.text).json()
+    assert back["counts"]["matched"] == 3
+    assert {r["name"] for r in back["rows"]} == {"=Deadly Towers", "Tetris", "Pinball"}
+    done = save(admin_client, back["rows"]).json()
+    assert (done["saved"], done["same"], done["kept"]) == (0, 3, 0)
+
+
+def test_files_it_cant_read_say_why(admin_client, monkeypatch):
+    add_games()
+    assert (
+        admin_client.post("/api/me/import/preview", content=b"").json()["detail"]
+        == "Choose a CSV file first."
+    )
+    r = preview(admin_client, "title,year\nTetris,1989\n")
+    assert r.status_code == 400
+    assert (
+        r.json()["detail"]
+        == "The file needs a column for the game's name and one for its platform. See the example file."
+    )
+    monkeypatch.setattr(importing, "MAX_BYTES", 10)
+    assert preview(admin_client, "platform,name\nGame Boy,Tetris\n").status_code == 413
+    monkeypatch.setattr(importing, "MAX_BYTES", 8 * 1024 * 1024)
+    # Old spreadsheet files saved as Windows text still read.
+    r = admin_client.post(
+        "/api/me/import/preview", content="platform,name\nGame Boy,Pokémon\n".encode("cp1252")
+    )
+    assert r.status_code == 200 and r.json()["rows"][0]["name"] == "Pokémon"
+    assert admin_client.post("/api/me/import/save", json={"items": []}).status_code == 400
+    assert (
+        admin_client.post(
+            "/api/me/import/save", json={"items": [{"game_id": 1, "mark": "borrowed"}]}
+        ).status_code
+        == 422
+    )
+
+
+def test_it_says_why_in_my_language(admin_client):
+    r = admin_client.post(
+        "/api/me/import/preview", content=b"title\nTetris\n", headers={"Accept-Language": "de"}
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"] == (
+        "Die Datei braucht eine Spalte für den Namen des Spiels und eine für seine Plattform. "
+        "Sieh dir die Beispieldatei an."
+    )
+
+
+def test_nothing_is_saved_without_a_backup(admin_client, monkeypatch):
+    ids = add_games()
+
+    def no_room(*a, **k):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(backups, "make", no_room)
+    r = admin_client.post("/api/me/import/save", json={"items": [{"game_id": ids["smb"], "mark": "own"}]})
+    assert r.status_code == 503
+    assert mine("Boss")["marks"] == {}
+
+
+def test_only_the_last_few_before_import_backups_are_kept(admin_client):
+    ids = add_games()
+    for _ in range(backups.KEEP_BEFORE_IMPORT + 2):
+        admin_client.post("/api/me/import/save", json={"items": [{"game_id": ids["smb"], "mark": "own"}]})
+    kinds = [b["kind"] for b in admin_client.get("/api/backups").json()["backups"]]
+    assert kinds.count("before-import") == backups.KEEP_BEFORE_IMPORT
+
+
+def test_each_person_imports_onto_their_own_profile(admin_client, app):
+    ids = add_games()
+    make_user(admin_client, "kid", must_change_password=False)
+    kid = sign_in(app, "kid", "first password 1")
+    assert (
+        kid.post(
+            "/api/me/import/save", json={"items": [{"game_id": ids["tetris"], "mark": "own"}]}
+        ).status_code
+        == 200
+    )
+    assert mine("kid")["marks"] == {"tetris": "own"}
+    assert mine("Boss")["marks"] == {}
+    assert "Tetris" in kid.get("/api/me/export.csv").text
+    assert "Tetris" not in admin_client.get("/api/me/export.csv").text
+    stranger = client_for(app)
+    assert stranger.get("/api/me/export.csv").status_code == 401
+    assert stranger.get("/api/me/import/example.csv").status_code == 401
+    assert preview(stranger, "platform,name\nGB,Tetris\n").status_code == 401
+
+
+def test_a_long_list_is_read_in_pieces(admin_client, monkeypatch):
+    add_games()
+    # Pieces of two ids stand in for SQLite's limit on one IN (...).
+    monkeypatch.setattr(importing, "CHUNK", 2)
+    text = admin_client.get("/api/me/import/example.csv").text
+    body = preview(admin_client, text).json()
+    assert body["counts"]["matched"] == 5 and len(body["games"]) == 5
+    assert save(admin_client, body["rows"]).json()["saved"] == 5
+
+
+def test_owning_a_wanted_game_takes_back_its_request(admin_client, monkeypatch):
+    ids = add_games()
+    taken_back = []
+    monkeypatch.setattr(requesting, "cancel", lambda user, mark: taken_back.append(mark.request_id))
+    with SessionLocal() as db:
+        boss = db.query(models.User).filter_by(username="Boss").one()
+        db.add(
+            models.Mark(
+                user_id=boss.id, game_id=ids["smb"], status="want", request_id=41, request_status="pending"
+            )
+        )
+        db.commit()
+    admin_client.post("/api/me/import/save", json={"items": [{"game_id": ids["smb"], "mark": "own"}]})
+    assert taken_back == [41]
+    with SessionLocal() as db:
+        m = db.query(models.Mark).one()
+        assert (m.status, m.request_id, m.request_status, m.request_note) == ("own", None, None, None)
+
+
+def test_days_the_play_buttons_wouldnt_take_are_left_out(admin_client):
+    add_games()
+    rows = preview(
+        admin_client,
+        "platform,name,play_status,started_on,finished_on\nGB,Tetris,finished,1900-01-01,2999-01-01\n",
+    ).json()["rows"]
+    save(admin_client, rows)
+    with SessionLocal() as db:
+        p = db.query(models.Play).one()
+        assert (p.status, p.started_on, p.finished_on) == ("finished", None, None)
+
+
+def test_no_import_while_a_restore_runs(admin_client):
+    ids = add_games()
+    assert backups.RESTORE_LOCK.acquire(blocking=False)
+    try:
+        r = admin_client.post("/api/me/import/save", json={"items": [{"game_id": ids["smb"], "mark": "own"}]})
+    finally:
+        backups.RESTORE_LOCK.release()
+    assert r.status_code == 409
+    assert r.json()["detail"] == "A restore is running. Try again when it has finished."
+    assert mine("Boss")["marks"] == {}

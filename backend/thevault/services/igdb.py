@@ -29,11 +29,11 @@ from pathlib import Path
 from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
-from .. import connections
+from .. import connections, urlbase
 from ..catalog.consoles import BY_SLUG
 from ..catalog.igdb_platforms import PLATFORMS
 from ..db import SessionLocal
-from ..models import Console, Game, IgdbGame, IgdbImage, IgdbMatch, LoadRun, Setting, utcnow
+from ..models import Console, Game, IgdbGame, IgdbImage, IgdbMatch, IgdbRelated, LoadRun, Setting, utcnow
 from ..sources import http as net
 from ..sources import igdb as source
 from ..sources.datfiles import sort_title
@@ -66,7 +66,28 @@ EXTRAS: tuple[tuple[str, str], ...] = (
     ),
     ("release regions", "release_dates.release_region.region"),
     ("release regions", "release_dates.region"),
+    (
+        "related games",
+        "similar_games,dlcs,expansions,standalone_expansions,remakes,remasters,ports,bundles,parent_game",
+    ),
+    ("related games", "similar_games,dlcs,expansions,parent_game"),
 )
+
+# IGDB's fields that point at other games, and what we call each link.
+# version_parent (the game an edition is of) is asked for in FIELDS.
+RELATED_FIELDS = {
+    "similar_games": "similar",
+    "dlcs": "dlc",
+    "expansions": "dlc",
+    "standalone_expansions": "dlc",
+    "remakes": "remake",
+    "remasters": "remaster",
+    "ports": "port",
+    "bundles": "bundle",
+    "parent_game": "parent",
+    "version_parent": "edition_of",
+}
+MAX_RELATED = 30
 
 # IGDB's older region numbers, and its newer region names.
 _REGION_NUMBERS = {
@@ -91,6 +112,9 @@ _ARTICLES = {
 _LEADING_ARTICLES = {a.lower().rstrip("'") for a in _ARTICLES}
 # Raise when matching changes: the next hourly check then reads IGDB again.
 MATCH_VERSION = 4
+# Raise when a reading keeps something new about each game, for the same.
+# 2: related games.
+DETAIL_VERSION = 2
 
 
 def _article_first(title: str) -> str:
@@ -262,6 +286,27 @@ def detail(row: dict) -> dict:
         "screenshots": shots[:MAX_SCREENSHOTS],
         "videos": videos[:MAX_VIDEOS],
     }
+
+
+def related(row: dict) -> list[tuple[str, int]]:
+    """(kind, other IGDB id) for each game this one points at, at most
+    MAX_RELATED of each kind."""
+    me = row.get("id")
+    out: dict[tuple[str, int], None] = {}
+    per_kind: dict[str, int] = {}
+    for field, kind in RELATED_FIELDS.items():
+        value = row.get(field)
+        ids = value if isinstance(value, list) else [value]
+        for other in ids:
+            if isinstance(other, dict):
+                other = other.get("id")
+            if not isinstance(other, int) or isinstance(other, bool) or other == me or (kind, other) in out:
+                continue
+            if per_kind.get(kind, 0) >= MAX_RELATED:
+                break
+            out[(kind, other)] = None
+            per_kind[kind] = per_kind.get(kind, 0) + 1
+    return list(out)
 
 
 def _cover(row: dict) -> str | None:
@@ -493,8 +538,9 @@ def configured() -> bool:
 
 
 def matching_changed() -> bool:
-    """True when the last good reading matched games an older way, so it's
-    read again with the new matching instead of waiting for the week."""
+    """True when the last good reading matched games an older way, or kept
+    less about each game, so it's read again now instead of waiting for the
+    week."""
     with SessionLocal() as db:
         counts = db.scalar(
             select(LoadRun.counts)
@@ -505,7 +551,8 @@ def matching_changed() -> bool:
     if counts is None:
         return False
     try:
-        return json.loads(counts).get("match_version") != MATCH_VERSION
+        said = json.loads(counts)
+        return said.get("match_version") != MATCH_VERSION or said.get("detail_version") != DETAIL_VERSION
     except (ValueError, AttributeError):
         return True
 
@@ -557,6 +604,14 @@ def save_console(
                 setattr(kept, k, v)
     db.flush()
     if rows:
+        db.execute(delete(IgdbRelated).where(IgdbRelated.igdb_id.in_(list(rows))))
+        links = [
+            {"igdb_id": igdb_id, "kind": kind, "other_id": other}
+            for igdb_id, row in rows.items()
+            for kind, other in related(row)
+        ]
+        if links:
+            db.execute(insert(IgdbRelated), links)
         db.execute(delete(IgdbImage).where(IgdbImage.igdb_id.in_(list(rows))))
         images: dict[str, dict] = {}
         for igdb_id, row in rows.items():
@@ -667,7 +722,14 @@ def run(run_id: int | None = None, *, session_factory: Callable[[], Session] = S
                 db.commit()
                 totals["igdb_games"] = db.query(IgdbGame).count()
 
-            row.counts = json.dumps({**totals, "match_version": MATCH_VERSION, "per_console": per_console})
+            row.counts = json.dumps(
+                {
+                    **totals,
+                    "match_version": MATCH_VERSION,
+                    "detail_version": DETAIL_VERSION,
+                    "per_console": per_console,
+                }
+            )
             row.ok = True
             row.stage = "Done"
         except (source.Refused, source.BadQuery, net.SourceError) as e:
@@ -724,7 +786,7 @@ def set_pictures(db: Session, on: bool) -> None:
 
 
 def picture_link(size: str, image_id: str | None) -> str | None:
-    return f"/api/pictures/igdb/{size}/{image_id}.jpg" if image_id else None
+    return urlbase.link(f"/api/pictures/igdb/{size}/{image_id}.jpg") if image_id else None
 
 
 def cache_dir() -> Path:

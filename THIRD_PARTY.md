@@ -2,7 +2,7 @@
 
 The Vault is GPL-3.0-or-later (see [LICENSE](LICENSE)). It ships with the libraries below, under
 their own licenses, all of which allow this. No fonts are bundled: the website uses the system's
-own font. The logo and icons are drawn for The Vault.
+own font. The logo is drawn for The Vault; the icons are Lucide's.
 
 ## In the website (bundled into its JavaScript and CSS)
 
@@ -11,6 +11,7 @@ own font. The logo and icons are drawn for The Vault.
 | React, React DOM, scheduler | MIT |
 | React Router, @remix-run/route-pattern, cookie-es | MIT |
 | Tailwind CSS (its generated styles) | MIT |
+| Lucide icons (lucide-react; only the icons the pages use) | ISC |
 
 ## In the server (installed into the Docker image)
 

@@ -7,10 +7,14 @@ admin's does unless they turn it off). Marks are private to each profile.
 
 "I want this" also asks Requestarr for the game when Requestarr is set up
 (services/requesting.py); un-ticking it takes back a request still waiting.
+
+Apart from those, each person can say where they are with a game (playing,
+finished, backlog or dropped) and the days they started and finished it.
 """
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -20,9 +24,11 @@ from sqlalchemy.orm import Session
 
 from ..auth import current_user
 from ..db import get_session
-from ..models import MARK_OWN, MARK_WANT, SERVER_OWNED, Console, Game, Mark, ServerGame, User
+from ..models import MARK_OWN, MARK_WANT, SERVER_OWNED, Console, Game, Mark, Play, ServerGame, User
 from ..services import requesting
+from ..words import tr
 from .common import user_out
+from .covers import pictures_for
 
 router = APIRouter(tags=["marks"])
 
@@ -44,10 +50,30 @@ def wanted_clause(user: User):
     return marked & ~owned_clause(user)
 
 
+PlayStatus = Literal["playing", "finished", "backlog", "dropped"]
+
+
+def play_clause(user: User, status: str):
+    """SQL: this person's play status for the game is ``status``."""
+    return exists().where(Play.user_id == user.id, Play.game_id == Game.id, Play.status == status)
+
+
+def _play_out(p: Play | None) -> dict | None:
+    if p is None:
+        return None
+    return {
+        "status": p.status,
+        "started_on": p.started_on.isoformat() if p.started_on else None,
+        "finished_on": p.finished_on.isoformat() if p.finished_on else None,
+    }
+
+
 def _request_out(m: Mark | None) -> dict | None:
     if m is None or m.status != MARK_WANT or not (m.request_status or m.request_note):
         return None
-    return {"status": m.request_status, "note": m.request_note}
+    # Notes are kept in the words of the language they were made in; older
+    # English ones are put into the reader's language when they match.
+    return {"status": m.request_status, "note": tr(m.request_note) if m.request_note else None}
 
 
 def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = False) -> dict[int, dict]:
@@ -63,6 +89,10 @@ def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = Fals
     if refresh and requesting.refresh(user, [m for m in rows.values() if m.status == MARK_WANT]):
         db.commit()
     marks = {gid: m.status for gid, m in rows.items()}
+    plays = {
+        p.game_id: p
+        for p in db.scalars(select(Play).where(Play.user_id == user.id, Play.game_id.in_(game_ids)))
+    }
     server = dict(
         db.execute(
             select(ServerGame.game_id, ServerGame.status).where(ServerGame.game_id.in_(game_ids))
@@ -78,12 +108,24 @@ def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = Fals
             "owned": owned,
             "wanted": mark == MARK_WANT and not owned,
             "request": _request_out(rows.get(gid)),
+            "play": _play_out(plays.get(gid)),
         }
     return out
 
 
 class MarkIn(BaseModel):
     mark: Literal["own", "want"] | None
+
+
+def _game(db: Session, slug: str, game_slug: str) -> tuple[Game, Console]:
+    found = db.execute(
+        select(Game, Console)
+        .join(Console, Console.id == Game.console_id)
+        .where(Console.slug == slug, Game.slug == game_slug)
+    ).first()
+    if found is None:
+        raise HTTPException(status_code=404, detail=tr("No such game."))
+    return found[0], found[1]
 
 
 @router.put("/consoles/{slug}/games/{game_slug}/mark")
@@ -94,14 +136,7 @@ def set_mark(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ) -> dict:
-    found = db.execute(
-        select(Game, Console)
-        .join(Console, Console.id == Game.console_id)
-        .where(Console.slug == slug, Game.slug == game_slug)
-    ).first()
-    if found is None:
-        raise HTTPException(status_code=404, detail="No such game.")
-    g, c = found
+    g, c = _game(db, slug, game_slug)
     row = db.scalar(select(Mark).where(Mark.user_id == user.id, Mark.game_id == g.id))
     if row is not None and row.status == MARK_WANT and body.mark != MARK_WANT:
         requesting.cancel(user, row)
@@ -122,17 +157,66 @@ def set_mark(
     return ownership(db, user, [g.id])[g.id]
 
 
+# The earliest day a start or finish can be: before any home console.
+FIRST_DAY = date(1950, 1, 1)
+
+
+class PlayIn(BaseModel):
+    status: PlayStatus | None
+    started_on: date | None = None
+    finished_on: date | None = None
+
+
+@router.put("/consoles/{slug}/games/{game_slug}/play")
+def set_play(
+    slug: str,
+    game_slug: str,
+    body: PlayIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> dict:
+    """Set where this person is with the game, or clear it (status null).
+    The whole state is sent each time: status and both days."""
+    g, _ = _game(db, slug, game_slug)
+    # A day ahead allows for time zones east of the server.
+    last_day = date.today() + timedelta(days=1)
+    for day in (body.started_on, body.finished_on):
+        if day is not None and not FIRST_DAY <= day <= last_day:
+            raise HTTPException(status_code=422, detail=tr("Pick a day between 1950 and today."))
+    if body.started_on and body.finished_on and body.finished_on < body.started_on:
+        raise HTTPException(status_code=422, detail=tr("The finish day can't be before the start day."))
+    row = db.scalar(select(Play).where(Play.user_id == user.id, Play.game_id == g.id))
+    if body.status is None:
+        if row is not None:
+            db.delete(row)
+    else:
+        if row is None:
+            row = Play(user_id=user.id, game_id=g.id)
+            db.add(row)
+        row.status = body.status
+        row.started_on = body.started_on
+        row.finished_on = body.finished_on
+    db.commit()
+    return ownership(db, user, [g.id])[g.id]
+
+
 @router.get("/me/games")
 def my_games(
-    which: Literal["own", "want"] = Query("own", alias="list"),
+    which: Literal["own", "want", "playing", "finished", "backlog", "dropped"] = Query("own", alias="list"),
     console: str | None = Query(None, max_length=64),
     offset: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=MAX_PAGE),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ) -> dict:
-    """The games this person owns or wants, console by console."""
-    clause = owned_clause(user) if which == MARK_OWN else wanted_clause(user)
+    """The games this person owns, wants, or has a play status on, console
+    by console."""
+    if which == MARK_OWN:
+        clause = owned_clause(user)
+    elif which == MARK_WANT:
+        clause = wanted_clause(user)
+    else:
+        clause = play_clause(user, which)
     per_console = db.execute(
         select(Console.slug, Console.name, Console.short_name, func.count(Game.id))
         .join(Game, Game.console_id == Console.id)
@@ -155,6 +239,7 @@ def my_games(
         .limit(limit)
     ).all()
     marks = ownership(db, user, [g.id for g, _ in rows], refresh=which == MARK_WANT)
+    pictures = pictures_for(db, [g.id for g, _ in rows])
     return {
         "list": which,
         "console": console,
@@ -162,6 +247,16 @@ def my_games(
         "offset": offset,
         "limit": limit,
         "server_games_mine": user.counts_server_games,
+        # How many games are on each list, for the list buttons.
+        "mark_counts": {
+            MARK_OWN: db.scalar(select(func.count(Game.id)).where(owned_clause(user))) or 0,
+            MARK_WANT: db.scalar(select(func.count(Game.id)).where(wanted_clause(user))) or 0,
+        },
+        "play_counts": dict(
+            db.execute(
+                select(Play.status, func.count(Play.id)).where(Play.user_id == user.id).group_by(Play.status)
+            ).all()
+        ),
         "consoles": [{"slug": s, "name": n, "short_name": sn, "count": c} for s, n, sn, c in per_console],
         "games": [
             {
@@ -170,6 +265,7 @@ def my_games(
                 "variant": g.variant,
                 "console": {"slug": c.slug, "name": c.name, "short_name": c.short_name},
                 "regions": [r for r in ("na", "eu", "jp") if getattr(g, f"in_{r}")],
+                **pictures[g.id],
                 **marks[g.id],
             }
             for g, c in rows

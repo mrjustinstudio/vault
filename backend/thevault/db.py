@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -40,30 +40,13 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 
 
 def init_db() -> None:
-    from . import models  # noqa: F401  (registers the tables)
+    """Make or upgrade the database (migrations.py), backing it up first.
+    Raises migrations.StartProblem when that can't be done; main.py then
+    shows the problem on every page."""
+    from . import migrations, models  # noqa: F401  (models registers the tables)
 
-    Base.metadata.create_all(engine)
-    _add_missing_columns()
-
-
-def _add_missing_columns() -> None:
-    """Forward-only migration for new nullable columns: create_all makes new
-    tables but never alters existing ones."""
-    inspector = inspect(engine)
-    with engine.begin() as conn:
-        for table in Base.metadata.sorted_tables:
-            if not inspector.has_table(table.name):
-                continue
-            existing = {c["name"] for c in inspector.get_columns(table.name)}
-            for column in table.columns:
-                if column.name in existing:
-                    continue
-                if not column.nullable:
-                    log.warning("schema: cannot add NOT NULL column %s.%s", table.name, column.name)
-                    continue
-                type_str = column.type.compile(dialect=engine.dialect)
-                conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {type_str}"))
-                log.info("schema: added %s.%s (%s)", table.name, column.name, type_str)
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    migrations.upgrade(settings.db_path)
 
 
 def get_session() -> Iterator[Session]:

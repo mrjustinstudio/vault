@@ -55,20 +55,107 @@ def test_the_shipped_compose_file_trusts_no_proxy_and_only_pulls():
     assert not any(line.strip().startswith("build:") for line in lines)
 
 
-def test_a_release_tag_makes_the_release_and_only_a_full_one_moves_latest():
+def test_a_release_tag_makes_the_release_and_moves_tags_after_signing():
     release = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(
         encoding="utf-8"
     )
     # A hyphen in the tag (v1.0.0-rc1) makes a pre-release.
     assert 'case "$version" in *-*) final=false ;; *) final=true ;; esac' in release
-    # :latest is added only inside the full-release branch.
-    latest = [line.strip() for line in release.splitlines() if ':latest"' in line]
-    assert latest == ['if [ "${FINAL}" = "true" ]; then tags+=(--tag "${IMAGE}:latest"); fi']
+    # Which tags move is decided by scripts/image_tags.py from every version tag.
+    assert "python3 scripts/image_tags.py \"$version\" $(git tag -l 'v*')" in release
+    # Releases queue, so each one sees the tags of the one before it.
+    assert "  group: ${{ github.workflow }}\n  cancel-in-progress: false" in release
+    # Image tags have no "v": the git tag name is used only for the GitHub release.
+    for line in release.splitlines():
+        if "${IMAGE}:" in line or "image }}:" in line:
+            assert "GITHUB_REF_NAME" not in line and "github.ref_name" not in line, line
+    # The other tags move in one step, after the signature, to the signed digest.
+    lines = [line.strip() for line in release.splitlines()]
+    moved = [i for i, line in enumerate(lines) if '--tag "${IMAGE}:${tag}"' in line]
+    assert len(moved) == 1
+    assert lines.index("- name: Sign the image") < lines.index("- name: Move the other tags") < moved[0]
+    assert 'docker buildx imagetools create --tag "${IMAGE}:${tag}" "${IMAGE}@${DIGEST}"' in release
+    assert not any(':latest"' in line for line in lines)
     # The workflow makes the GitHub release itself, marked to match.
     assert "github-release:" in release and "needs: [check, manifest]" in release
     assert "flags=(--latest --prerelease=false)" in release
     assert "flags=(--prerelease --latest=false)" in release
+    assert "flags=(--latest=false --prerelease=false)" in release
     assert "--notes-file notes.md" in release and "CHANGELOG.md" in release
+
+
+def _image_tags():
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "image_tags.py"
+    spec = importlib.util.spec_from_file_location("image_tags", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.tags
+
+
+@pytest.mark.parametrize(
+    ("version", "released", "expected"),
+    [
+        # The first stable, and the first release of all (the git tag keeps its v).
+        ("1.0.0", ["v0.9.0", "v1.0.0-beta.1", "v1.0.0"], ["1.0.0", "1.0", "1", "latest", "beta"]),
+        ("v0.9.0", ["v0.9.0"], ["0.9.0", "0.9", "0", "latest", "beta"]),
+        # A beta moves only :beta.
+        ("1.1.0-beta.1", ["v0.9.0", "v1.0.0"], ["1.1.0-beta.1", "beta"]),
+        ("1.1.0-beta.10", ["v1.1.0-beta.9", "v1.1.0-beta.2"], ["1.1.0-beta.10", "beta"]),
+        # A stable after its own betas takes :beta back.
+        ("1.1.0", ["v1.0.0", "v1.1.0-beta.1", "v1.1.0-beta.2"], ["1.1.0", "1.1", "1", "latest", "beta"]),
+        # An older fix moves nothing a newer release holds.
+        ("0.9.1", ["v0.9.0", "v1.0.0"], ["0.9.1", "0.9", "0"]),
+        ("1.0.1", ["v1.0.0", "v1.1.0"], ["1.0.1", "1.0"]),
+        ("1.1.1", ["v1.1.0", "v1.2.0-beta.1"], ["1.1.1", "1.1", "1", "latest"]),
+        # An old beta after a newer stable leaves :beta where it is.
+        ("1.0.0-beta.3", ["v1.0.0"], ["1.0.0-beta.3"]),
+        # Tags that aren't versions are ignored.
+        ("1.0.0", ["nightly", "v1.0.0"], ["1.0.0", "1.0", "1", "latest", "beta"]),
+    ],
+)
+def test_which_image_tags_a_release_moves(version, released, expected):
+    assert _image_tags()(version, released) == expected
+
+
+def test_a_release_has_a_parts_list_and_a_signature_from_pinned_tools():
+    release = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text(
+        encoding="utf-8"
+    )
+    # The parts list: Docker's scanner, pinned to one exact image by digest.
+    assert re.search(r"sbom: generator=docker/buildkit-syft-scanner:[\d.]+@sha256:[0-9a-f]{64}\n", release)
+    # The signature: GitHub's action pinned to a full commit, signing the image's digest.
+    assert re.search(r"uses: actions/attest-build-provenance@[0-9a-f]{40} # v\d", release)
+    assert "subject-digest: ${{ steps.manifest.outputs.digest }}" in release
+    assert "push-to-registry: true" in release
+    assert "id-token: write" in release and "attestations: write" in release
+    # Missing: a full release stops there; a pre-release only warns.
+    assert "continue-on-error: ${{ needs.check.outputs.final != 'true' }}" in release
+    # Both files go on the release when they can be read.
+    assert "{{ json .SBOM }}" in release and "{{ json .Provenance }}" in release
+    assert (
+        'for f in "the-vault-${VERSION}-provenance.json" "the-vault-${VERSION}-amd64.spdx.json"'
+        ' "the-vault-${VERSION}-arm64.spdx.json"; do' in release
+    )
+    # Each parts list is one platform's own SPDX document.
+    assert "'.[$p].SPDX | select(.spdxVersion != null)'" in release
+
+    # Every other action is a version tag of GitHub's or Docker's own actions.
+    for used in re.findall(r"uses: (\S+)", release):
+        assert used.split("/")[0] in {"actions", "docker"}, used
+
+
+def test_the_api_description_in_docs_matches_the_code():
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "openapi.py"
+    spec = importlib.util.spec_from_file_location("openapi_script", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.FILE.read_text(encoding="utf-8") == module.text(), (
+        "docs/openapi.json is out of date: run python scripts/openapi.py"
+    )
 
 
 @pytest.mark.parametrize("path", ["/openapi.json", "/docs", "/redoc"])

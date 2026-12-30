@@ -1,30 +1,31 @@
 import { useCallback, useEffect, useState } from 'react';
+import When from '../when.jsx';
 import { api } from '../api.js';
-import { formatSize } from '../format.js';
+import { formatNumber, formatSize } from '../format.js';
+import { t, tp } from '../i18n.js';
+import { ErrorCard, Loading, NotSetUp } from '../states.jsx';
+import { useConfirm } from '../useConfirm.jsx';
 
 // Where the data stands, with a button for each loader: the console,
 // company and series facts, the game lists, Arcadarr's library and IGDB's
 // game details. Admins only (Settings > Game data).
 
-const when = (iso) => (iso ? new Date(iso).toLocaleString() : '');
 
-const count = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
-export function totalsLine(t) {
+export function totalsLine(totals) {
   return [
-    count(t.consoles, 'console', 'consoles'),
-    count(t.companies, 'company', 'companies'),
-    count(t.series, 'series', 'series'),
-    count(t.pictures, 'photo or logo', 'photos and logos'),
+    tp(totals.consoles, '{n} console', '{n} consoles'),
+    tp(totals.companies, '{n} company', '{n} companies'),
+    tp(totals.series, '{n} series', '{n} series'),
+    tp(totals.pictures, '{n} photo or logo', '{n} photos and logos'),
   ].join(' · ');
 }
 
-export function gamesLine(t) {
-  return [count(t.games || 0, 'game', 'games'), count(t.versions || 0, 'version', 'versions')].join(' · ');
+export function gamesLine(totals) {
+  return [tp(totals.games || 0, '{n} game', '{n} games'), tp(totals.versions || 0, '{n} version', '{n} versions')].join(' · ');
 }
 
 // One loader: what it last did, its notes, and its button.
-function Loader({ source, state, title, children, totals, blocked, labels, read }) {
+function Loader({ source, state, title, children, totals, blocked, blockedAt, read }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState(null);
   const running = state.running;
@@ -53,23 +54,23 @@ function Loader({ source, state, title, children, totals, blocked, labels, read 
       <p className="text-sm">{totals}</p>
       {running && (
         <p role="status" className="text-sm text-teal">
-          {labels.running}: {(last && last.stage) || 'Starting'}…
+          {t('Loading now: {stage}…', { stage: (last && last.stage) || t('Starting') })}
         </p>
       )}
       {!running && lastOk && (
         <p className="text-sm text-muted">
-          {labels.done} {when(lastOk.finished_at)}.
+          {t('Last loaded {when}.', { when: <When value={lastOk.finished_at} /> })}
         </p>
       )}
       {!running && last && last.ok === false && (
         <p role="alert" className="text-sm text-danger">
-          The last try stopped: {last.error}
+          {t('The last try stopped: {error}', { error: last.error })}
         </p>
       )}
       {problems.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer py-3">
-            Notes from the last {labels.noun} ({problems.length})
+            {t('Notes from the last load ({count})', { count: formatNumber(problems.length) })}
           </summary>
           <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-muted">
             {problems.map((p, i) => (
@@ -78,14 +79,15 @@ function Loader({ source, state, title, children, totals, blocked, labels, read 
           </ul>
         </details>
       )}
-      {blocked && <p className="text-sm text-danger">{blocked}</p>}
+      {blocked && <NotSetUp to={blockedAt}>{blocked}</NotSetUp>}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
+      {/* Every source has the same button: Load now, the first time and after. */}
       <button type="button" className="btn" onClick={start} disabled={running || starting || Boolean(blocked)}>
-        {lastOk ? labels.again : labels.first}
+        {t('Load now')}
       </button>
     </section>
   );
@@ -97,12 +99,12 @@ function IgdbMatches({ counts }) {
   if (rows.length === 0) return null;
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer py-3">Matches per console ({rows.length})</summary>
+      <summary className="cursor-pointer py-3">{t('Matches per console ({count})', { count: formatNumber(rows.length) })}</summary>
       <ul className="mt-2 space-y-1 text-muted">
         {rows.map((c) => (
           <li key={c.name}>
-            <span className="text-ink">{c.name}</span>: {c.matched.toLocaleString()} of {c.games.toLocaleString()}
-            {c.near > 0 && <>, {c.near.toLocaleString()} by a similar name</>}
+            <span className="text-ink">{c.name}</span>: {t('{matched} of {games}', { matched: formatNumber(c.matched), games: formatNumber(c.games) })}
+            {c.near > 0 && <>, {t('{count} by a similar name', { count: formatNumber(c.near) })}</>}
             {c.platforms.length > 0 && <> (IGDB: {c.platforms.join(', ')})</>}
           </li>
         ))}
@@ -118,6 +120,7 @@ function IgdbPictures({ state, onChange }) {
   const [error, setError] = useState(null);
   const on = Boolean(state.pictures);
   const cache = state.cache || { files: 0, bytes: 0 };
+  const [confirm, dialog] = useConfirm();
 
   const send = async (method, body) => {
     setBusy(true);
@@ -131,23 +134,27 @@ function IgdbPictures({ state, onChange }) {
       setBusy(false);
     }
   };
-  const empty = () => {
-    if (!window.confirm('Delete the saved IGDB pictures? Pages fetch them again as they are opened.')) return;
-    send('DELETE');
+  const empty = async () => {
+    const yes = await confirm({
+      title: t('Delete the saved IGDB pictures?'),
+      text: t('They are downloaded from IGDB again as pages show them.'),
+      action: t('Delete pictures'),
+    });
+    if (yes) send('DELETE');
   };
 
   return (
     <section className="card space-y-3" aria-labelledby="data-igdb-pictures">
       <h3 id="data-igdb-pictures" className="font-medium">
-        Pictures from IGDB
+        {t('Pictures from IGDB')}
       </h3>
       <p className="text-sm text-muted">
-        Covers (90×128 in lists, 264×374 on a game&apos;s page) and up to 6 screenshots per game (569×320, or 889×500
-        when one is opened). Each is downloaded from IGDB the first time a page shows it, then kept here. Trailers are
-        links to YouTube.
+        {t(
+          "Covers (90×128 in lists, 264×374 on a game's page) and up to 6 screenshots per game (569×320, or 889×500 when one is opened). Each is downloaded from IGDB the first time a page shows it, then kept here. Trailers are links to YouTube.",
+        )}
       </p>
       <p className="text-sm">
-        Saved here: {count(cache.files, 'picture', 'pictures')}
+        {t('Saved here: {count}', { count: tp(cache.files, '{n} picture', '{n} pictures') })}
         {cache.files > 0 && <>, {formatSize(cache.bytes)}</>}
       </p>
       {error && (
@@ -157,15 +164,16 @@ function IgdbPictures({ state, onChange }) {
       )}
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn" aria-pressed={on} disabled={busy} onClick={() => send('PUT', { on: !on })}>
-          {on ? 'Turn pictures off' : 'Turn pictures on'}
+          {on ? t('Turn pictures off') : t('Turn pictures on')}
         </button>
         {cache.files > 0 && (
           <button type="button" className="btn-quiet" disabled={busy} onClick={empty}>
-            Empty the picture cache
+            {t('Empty the picture cache')}
           </button>
         )}
       </div>
-      <p className="text-xs text-muted">Pictures are {on ? 'on' : 'off'}.</p>
+      <p className="text-xs text-muted">{on ? t('Pictures are on.') : t('Pictures are off.')}</p>
+      {dialog}
     </section>
   );
 }
@@ -187,24 +195,23 @@ export function RequestarrCard({ set }) {
   return (
     <section className="card space-y-3" aria-labelledby="data-requestarr">
       <h3 id="data-requestarr" className="font-medium">
-        Requests
+        {t('Requests')}
       </h3>
       <p className="text-sm text-muted">
-        “I want this” asks Requestarr for the game as that person, so Requestarr&apos;s approvals and limits apply.
-        Link each profile to its Requestarr profile on Profiles; until then it only keeps a wishlist.
+        {t(
+          "“I want this” asks Requestarr for the game as that person, so Requestarr's approvals and limits apply. Link each user to their Requestarr profile on Users; until then they only keep a wishlist.",
+        )}
       </p>
       {!set && (
-        <p className="text-sm text-danger">
-          Save Requestarr&apos;s address and a service key above. Until then “I want this” only keeps a wishlist.
-        </p>
+        <NotSetUp>{t("Save Requestarr's address and a service key above. Until then “I want this” only keeps a wishlist.")}</NotSetUp>
       )}
       {result && (
         <p role={result.ok ? 'status' : 'alert'} className={`text-sm ${result.ok ? 'text-teal' : 'text-danger'}`}>
           {result.detail}
         </p>
       )}
-      <button type="button" className="btn" onClick={check} disabled={!set || busy}>
-        Check the connection
+      <button type="button" className="btn" onClick={check} disabled={!set || busy} aria-label={t('Test Requestarr')}>
+        {busy ? t('Testing…') : t('Test')}
       </button>
     </section>
   );
@@ -215,6 +222,11 @@ export default function DataCard({ pollMs = 2000 }) {
   const [error, setError] = useState(null);
 
   const read = useCallback(() => api('/data/status').then(setStatus), []);
+
+  const retry = useCallback(() => {
+    setError(null);
+    read().catch((err) => setError(err.message));
+  }, [read]);
 
   useEffect(() => {
     read().catch((err) => setError(err.message));
@@ -238,13 +250,7 @@ export default function DataCard({ pollMs = 2000 }) {
   }, [running, pollMs, read]);
 
   if (!status) {
-    return error ? (
-      <p role="alert" className="card text-sm text-danger">
-        {error}
-      </p>
-    ) : (
-      <p className="text-sm text-muted">Checking…</p>
-    );
+    return error ? <ErrorCard message={error} onRetry={retry} /> : <Loading shape="card" count={4} />;
   }
 
   return (
@@ -252,44 +258,42 @@ export default function DataCard({ pollMs = 2000 }) {
       <Loader
         source="reference"
         state={status.reference}
-        title="Consoles, companies and series"
+        title={t('Consoles, companies and series')}
         totals={totalsLine(status.totals)}
         blocked={
           status.contact_set === false
-            ? 'Wikimedia asks for a way to reach whoever runs this copy. Add an email address or website under Settings > Connections.'
+            ? t('Wikimedia asks for a way to reach whoever runs this copy. Add an email address or website under Settings > Connections.')
             : null
         }
-        labels={{ running: 'Loading now', done: 'Last loaded', noun: 'load', first: 'Load now', again: 'Refresh now' }}
+        blockedAt="/settings/connections"
         read={read}
       >
         <p className="text-sm text-muted">
-          Facts come from Wikidata, photos from Wikimedia Commons and short histories from Wikipedia.
-          Nothing is downloaded until you load it; after that it refreshes every {status.refresh_days} days.
+          {t(
+            'Facts come from Wikidata, photos from Wikimedia Commons and short histories from Wikipedia. Nothing is downloaded until you load it; after that it refreshes every {days} days.',
+            { days: status.refresh_days },
+          )}
         </p>
       </Loader>
       {status.games && (
         <Loader
           source="games"
           state={status.games}
-          title="Game lists"
+          title={t('Game lists')}
           totals={gamesLine(status.totals)}
           blocked={
             status.games.lists_dir_set
               ? null
-              : 'Set THEVAULT_LISTS_DIR to the folder that holds the No-Intro and Redump lists, restart The Vault, and come back here.'
+              : t('Set {setting} to the folder that holds the No-Intro and Redump lists, restart The Vault, and come back here.', {
+                  setting: 'THEVAULT_LISTS_DIR',
+                })
           }
-          labels={{
-            running: 'Reading now',
-            done: 'Last read',
-            noun: 'reading',
-            first: 'Read the lists now',
-            again: 'Read them again now',
-          }}
           read={read}
         >
           <p className="text-sm text-muted">
-            Every game on every console comes from the No-Intro and Redump lists in the lists folder. They are only
-            read, never changed, and read again by themselves whenever they change.
+            {t(
+              'Every game on every console comes from the No-Intro and Redump lists in the lists folder. They are only read, never changed, and read again by themselves whenever they change.',
+            )}
           </p>
         </Loader>
       )}
@@ -297,25 +301,18 @@ export default function DataCard({ pollMs = 2000 }) {
         <Loader
           source="library"
           state={status.library}
-          title="Arcadarr's library"
-          totals={count(status.totals.on_server || 0, 'game on the server', 'games on the server')}
+          title={t("Arcadarr's library")}
+          totals={tp(status.totals.on_server || 0, '{n} game on the server', '{n} games on the server')}
           blocked={
             status.library.arcadarr_set
               ? null
-              : "Add Arcadarr's address and API key under Settings > Connections."
+              : t("Add Arcadarr's address and API key under Settings > Connections.")
           }
-          labels={{
-            running: 'Reading now',
-            done: 'Last read',
-            noun: 'reading',
-            first: 'Read it now',
-            again: 'Read it again now',
-          }}
+          blockedAt="/settings/connections"
           read={read}
         >
           <p className="text-sm text-muted">
-            Which games are on the server comes from Arcadarr, every hour. The Vault only reads it and never changes
-            anything there.
+            {t('Which games are on the server comes from Arcadarr, every hour. The Vault only reads it and never changes anything there.')}
           </p>
         </Loader>
       )}
@@ -323,26 +320,23 @@ export default function DataCard({ pollMs = 2000 }) {
         <Loader
           source="igdb"
           state={status.igdb}
-          title="Game details from IGDB"
-          totals={`${(status.totals.with_details || 0).toLocaleString()} of ${(status.totals.games || 0).toLocaleString()} games have details`}
+          title={t('Game details from IGDB')}
+          totals={tp(status.totals.games || 0, '{done} of {n} game has details', '{done} of {n} games have details', {
+            done: formatNumber(status.totals.with_details || 0),
+          })}
           blocked={
             status.igdb.igdb_set
               ? null
-              : "Add your Twitch app's Client ID and secret under Settings > Connections > IGDB (Twitch)."
+              : t("Add your Twitch app's Client ID and secret under Settings > Connections > IGDB (Twitch).")
           }
-          labels={{
-            running: 'Reading now',
-            done: 'Last read',
-            noun: 'reading',
-            first: 'Read IGDB now',
-            again: 'Read it again now',
-          }}
+          blockedAt="/settings/connections"
           read={read}
         >
           <p className="text-sm text-muted">
-            Summaries, genres, companies, series, scores, release dates, screenshots and trailers come from IGDB,
-            matched to the games above by name. It starts when the key is saved, then refreshes every{' '}
-            {status.refresh_days} days.
+            {t(
+              'Summaries, genres, companies, series, scores, release dates, screenshots and trailers come from IGDB, matched to the games above by name. It starts when the key is saved, then refreshes every {days} days.',
+              { days: status.refresh_days },
+            )}
           </p>
           <IgdbMatches counts={status.igdb.last_ok && status.igdb.last_ok.counts} />
         </Loader>

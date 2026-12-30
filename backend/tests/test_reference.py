@@ -206,7 +206,7 @@ def test_when_wikidata_is_down_nothing_changes(admin_client, wiki):
     wiki.sparql_status = [500] * net.MAX_TRIES
     run = load(admin_client)
     assert run["ok"] is False and run["stage"] == "Stopped"
-    assert run["error"] == f"query.wikidata.org answered 500, {net.MAX_TRIES} tries"
+    assert run["error"] == f"query.wikidata.org answered 500 (tried {net.MAX_TRIES} times)"
     assert run["finished_at"] is not None
     status = admin_client.get("/api/data/status").json()
     assert status["totals"]["consoles"] == len(CONSOLES)

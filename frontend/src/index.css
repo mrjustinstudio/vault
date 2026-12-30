@@ -11,6 +11,7 @@
   --color-panel: rgb(var(--panel));
   --color-raised: rgb(var(--raised));
   --color-line: rgb(var(--line));
+  --color-edge: rgb(var(--edge));
   --color-ink: rgb(var(--ink));
   --color-muted: rgb(var(--muted));
   --color-copper: rgb(var(--copper));
@@ -38,6 +39,8 @@
     --panel: 26 30 35;
     --raised: 36 41 48;
     --line: 50 56 64;
+    /* Text box edges: 3:1 against the page and the cards. */
+    --edge: 104 112 122;
     --ink: 231 228 222;
     --muted: 150 157 165;
     --copper: 208 129 74;
@@ -54,18 +57,23 @@
     --panel: 252 250 245;
     --raised: 233 227 216;
     --line: 212 204 190;
+    --edge: 140 132 118;
+    /* Darker than the dark theme's, so text in these colors keeps 4.5:1
+     * on every background, the raised one included. */
     --ink: 30 32 36;
     --muted: 92 98 106;
-    --copper: 160 88 40;
-    --copper-hi: 138 74 32;
+    --copper: 148 80 36;
+    --copper-hi: 128 66 28;
     --on-copper: 255 255 255;
-    --teal: 15 118 110;
+    --teal: 13 110 102;
     --danger: 185 28 28;
-    --ok: 21 128 61;
+    --ok: 21 115 54;
   }
 
   body {
     @apply bg-base text-ink antialiased;
+    /* Radio buttons and tick boxes in the theme's copper. */
+    accent-color: rgb(var(--copper));
     /* A long name, address or file name breaks onto the next line
      * instead of pushing a narrow screen sideways. */
     overflow-wrap: anywhere;
@@ -112,13 +120,17 @@
 
 @layer components {
   .field {
-    @apply w-full rounded-md border border-line bg-base px-3 py-2 text-ink placeholder:text-muted focus:border-copper focus:outline-hidden;
+    @apply w-full rounded-md border border-edge bg-base px-3 py-2 text-ink placeholder:text-muted focus:border-copper focus:outline-hidden;
   }
   .btn {
     @apply rounded-md bg-copper px-4 py-2 font-medium text-oncopper hover:bg-copper-hi disabled:opacity-50;
   }
   .btn-quiet {
     @apply rounded-md border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised disabled:opacity-50;
+  }
+  /* For a step that can't be taken back (restore, delete, revoke). */
+  .btn-danger {
+    @apply rounded-md border border-danger px-4 py-2 font-medium text-danger hover:bg-raised disabled:opacity-50;
   }
   .card {
     @apply rounded-lg border border-line bg-panel p-5;

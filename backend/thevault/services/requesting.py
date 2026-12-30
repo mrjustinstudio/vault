@@ -4,7 +4,7 @@ The Vault sends Requestarr a game request on that person's behalf, through
 a service key made in Requestarr's Settings. Requestarr's approvals, limits
 and alerts apply as if they had asked there, and Requestarr (not The Vault)
 passes approved requests to Arcadarr. The person is the Requestarr profile
-an admin linked them to on Profiles; nobody is linked by name alone, so a
+an admin linked them to on Users; nobody is linked by name alone, so a
 name that happens to match someone else's never sends requests as them.
 
 A game is named by its list title and console, the way Arcadarr's own
@@ -23,26 +23,27 @@ from .. import __version__, connections
 from ..config import settings
 from ..models import Console, Game, GameVersion, Mark, User
 from ..sources import http as net
+from ..words import keep, tr
 from .library import title_key
 
 log = logging.getLogger(__name__)
 
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 MAX_NAMES = 10
-NOT_SET = (
+NOT_SET = keep(
     "Add Requestarr's address and a service key (made in Requestarr's Settings) on Settings > "
     "Connections, then try again."
 )
-KEY_REFUSED = (
+KEY_REFUSED = keep(
     "Requestarr turned The Vault's key down. An admin can paste a new one on Settings > Connections."
 )
-UNREACHABLE = "Couldn't reach Requestarr just now. Untick and tick “I want this” to try again."
-RELINK = (
+UNREACHABLE = keep("Couldn't reach Requestarr just now. Untick and tick “I want this” to try again.")
+RELINK = keep(
     "Your Requestarr profile was removed and made again since you were linked. An admin needs to "
-    "link you again on Profiles."
+    "link you again on Users."
 )
-NOT_LINKED = (
-    "You aren't linked to a Requestarr profile yet. Once an admin links you on Profiles, untick and "
+NOT_LINKED = keep(
+    "You aren't linked to a Requestarr profile yet. Once an admin links you on Users, untick and "
     "tick “I want this” to ask for it."
 )
 
@@ -86,18 +87,18 @@ def _call(
 ) -> httpx.Response:
     conn = conn or connections.get("requestarr")
     if not conn.ready:
-        raise Problem(NOT_SET)
+        raise Problem(tr(NOT_SET))
     name = as_name or (profile_name(user) if user is not None else None)
     try:
         with _client(name, conn) as http:
             r = http.request(method, path, **kwargs)
     except httpx.HTTPError as e:
         log.info("Requestarr couldn't be reached: %s", type(e).__name__)
-        raise Problem(UNREACHABLE) from e
+        raise Problem(tr(UNREACHABLE)) from e
     # 401 is the key. A 403 is about the person (say, they haven't signed in
     # to Requestarr yet), so it's passed on in Requestarr's words.
     if r.status_code == 401:
-        raise Problem(KEY_REFUSED)
+        raise Problem(tr(KEY_REFUSED))
     return r
 
 
@@ -113,14 +114,14 @@ def _detail(r: httpx.Response) -> str:
     detail = _json(r).get("detail")
     if isinstance(detail, str) and detail.strip():
         return detail.strip()[:500]
-    return f"Requestarr answered {r.status_code}."
+    return tr("Requestarr answered {code}.", code=r.status_code)
 
 
 def ping(conn: connections.Conn | None = None) -> str:
     """Check the address and key. Returns Requestarr's version; raises Problem."""
     r = _call(None, "GET", "/api/service/ping", conn=conn)
     if r.status_code == 404:
-        raise Problem("That address answered, but it has no service API. Is Requestarr up to date?")
+        raise Problem(tr("That address answered, but it has no service API. Is Requestarr up to date?"))
     if r.status_code != 200 or not _json(r).get("ok"):
         raise Problem(_detail(r))
     return str(_json(r).get("version") or "")
@@ -145,18 +146,19 @@ def still_linked(user: User, conn: connections.Conn | None = None) -> str | None
     user_ref is pinned the first time it's checked."""
     name = profile_name(user)
     if not name:
-        return NOT_LINKED
+        return tr(NOT_LINKED)
     try:
         found = lookup(name, conn)
     except Problem as e:
         return str(e)
     if found is None:
-        return (
-            f"Requestarr has no profile named {name} any more. An admin needs to link you again on Profiles."
+        return tr(
+            "Requestarr has no profile named {name} any more. An admin needs to link you again on Users.",
+            name=name,
         )
     _, ref = found
     if ref and user.requestarr_ref and ref != user.requestarr_ref:
-        return RELINK
+        return tr(RELINK)
     if ref and not user.requestarr_ref:
         user.requestarr_ref = ref
     return None
@@ -166,24 +168,27 @@ def profile_line(user: User, conn: connections.Conn | None = None) -> str:
     """Whether Requestarr knows this person, in a sentence for Settings."""
     name = profile_name(user)
     if not name:
-        return "You aren't linked to a Requestarr profile yet; link yourself on Profiles."
+        return tr("You aren't linked to a Requestarr profile yet; link yourself on Users.")
     try:
         found = lookup(name, conn)
     except Problem:
         return ""
     if found is None:
-        return f"It has no profile named {name} any more; link yourself again on Profiles."
+        return tr("It has no profile named {name} any more; link yourself again on Users.", name=name)
     spelled, ref = found
     if ref and user.requestarr_ref and ref != user.requestarr_ref:
-        return f"Its {spelled} was removed and made again since you were linked; link yourself again on Profiles."
-    return f"You are {spelled} there."
+        return tr(
+            "Its {spelled} was removed and made again since you were linked; link yourself again on Users.",
+            spelled=spelled,
+        )
+    return tr("You are {spelled} there.", spelled=spelled)
 
 
 def check(url: str, key: str, user: User | None = None) -> str:
     """Try an address and key before they're saved. Returns a line for the
     page; raises Problem."""
     conn = connections.Conn(url.rstrip("/"), key, "page", "page")
-    said = f"Requestarr {ping(conn)} answered and took the key."
+    said = tr("Requestarr {version} answered and took the key.", version=ping(conn))
     if user is not None:
         said += " " + profile_line(user, conn)
     return " ".join(said.split())

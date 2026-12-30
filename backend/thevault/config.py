@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # This site's own address (https://vault.example.com), for links in
     # requests. Optional.
     public_url: str | None = None
+    # Serve the site under a sub-path behind a reverse proxy ("/vault" for
+    # https://example.com/vault). Empty is the root. See urlbase.py.
+    url_base: str = ""
 
     @property
     def db_path(self) -> Path:

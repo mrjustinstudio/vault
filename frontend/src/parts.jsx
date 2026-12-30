@@ -1,17 +1,47 @@
 import { Link } from 'react-router';
 import { kindLabel, runText } from './format.js';
+import { N, t, tp } from './i18n.js';
+import NotFound from './pages/NotFound.jsx';
+import { ErrorCard, Loading, NotSetUp } from './states.jsx';
+import { useUser } from './user.js';
 
 // Pieces several pages share.
 
-export function Waiting({ error }) {
-  if (error) {
+// Placeholders while loading, or what went wrong with Try again. A 404 is
+// the "not found" page for ``what`` (console, game, series, company or
+// year). ``shape`` is the placeholders' form (states.jsx).
+export function Waiting({ error, status, what, details, onRetry, shape = 'page' }) {
+  if (status === 404) return <NotFound what={what} />;
+  if (error) return <ErrorCard message={error} details={details} onRetry={onRetry} />;
+  return <Loading shape={shape} />;
+}
+
+// What isn't loaded, as whole sentences: for admins, and for everyone else.
+const NOT_LOADED = {
+  'game data': [N("The game data isn't loaded yet."), N("The game data isn't loaded yet. An admin loads it from Settings.")],
+  'list of consoles': [
+    N("The list of consoles isn't loaded yet."),
+    N("The list of consoles isn't loaded yet. An admin loads it from Settings."),
+  ],
+  'list of consoles and their launch dates': [
+    N("The list of consoles and their launch dates isn't loaded yet."),
+    N("The list of consoles and their launch dates isn't loaded yet. An admin loads it from Settings."),
+  ],
+};
+
+// The catalog is empty because no one has loaded the game data: grey, with
+// the button to load it for admins. ``what`` is one of NOT_LOADED's keys.
+export function NoGameData({ what = 'game data' }) {
+  const user = useUser();
+  const [forAdmin, forOthers] = NOT_LOADED[what] || NOT_LOADED['game data'];
+  if (user && user.is_admin) {
     return (
-      <p role="alert" className="card text-sm text-danger">
-        {error}
-      </p>
+      <NotSetUp to="/settings/data" action={t('Load game data')}>
+        {t(forAdmin)}
+      </NotSetUp>
     );
   }
-  return <p className="text-sm text-muted">Loading…</p>;
+  return <NotSetUp>{t(forOthers)}</NotSetUp>;
 }
 
 // Only web links become links; anything else is shown as plain words.
@@ -32,7 +62,7 @@ export function Credited({ picture, alt, className = '' }) {
     <figure className={className}>
       <img src={picture.url} alt={alt} className="max-h-72 w-full rounded-md bg-raised object-contain p-2" />
       <figcaption className="mt-1 text-xs text-muted">
-        {!artist && !license && 'Credit not given'}
+        {!artist && !license && t('Credit not given')}
         {artist}
         {artist && license && ' · '}
         {license && (licenseUrl ? <OutLink href={licenseUrl}>{license}</OutLink> : license)}
@@ -61,7 +91,7 @@ export function ConsoleCard({ item: c }) {
       <span className="text-xs text-muted">
         {c.maker} · {kindLabel(c.kind)} · {runText(c)}
       </span>
-      {c.games > 0 && <span className="text-xs text-muted">{c.games.toLocaleString()} games</span>}
+      {c.games > 0 && <span className="text-xs text-muted">{tp(c.games, '{n} game', '{n} games')}</span>}
     </Link>
   );
 }

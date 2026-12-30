@@ -25,6 +25,9 @@ services:
       # - THEVAULT_REQUESTARR_URL=http://192.168.1.10:7979
       # Optional. This site's own address, for links in requests.
       # - THEVAULT_PUBLIC_URL=https://vault.example.com
+      # Optional. Serve The Vault under a sub-path behind a reverse proxy
+      # (https://example.com/vault). Empty is the site's root.
+      # - THEVAULT_URL_BASE=/vault
       - TZ=Etc/UTC  # your time zone, such as Europe/London
     volumes:
       - ./data:/data

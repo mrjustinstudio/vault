@@ -20,8 +20,10 @@ from ..catalog.consoles import CONSOLES
 from ..db import get_session
 from ..models import Company, Console, Game, Series, User
 from ..sources.datfiles import sort_title
+from ..words import tr
 from .catalog import wikipedia_url
 from .games import REGIONS
+from .marks import ownership
 
 router = APIRouter(tags=["search"])
 
@@ -70,7 +72,7 @@ def _console_matches(text: str) -> list[str]:
 @router.get("/search")
 def search(
     q: str = Query(..., max_length=100),
-    _: User = Depends(current_user),
+    user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ) -> dict:
     text = " ".join(q.split())
@@ -117,6 +119,9 @@ def search(
         .order_by(closeness, Game.sort_title, Console.generation, Console.name)
         .limit(GAME_LIMIT)
     ).all()
+    # Each game says whether this person owns or wants it, and how a request
+    # stands, the same as every other game list.
+    marks = ownership(db, user, [g.id for g, _ in rows])
 
     return {
         **empty,
@@ -126,16 +131,16 @@ def search(
         ],
         "companies": [{"slug": c.slug, "name": c.name, "country": c.country} for c in companies],
         "series": [{"slug": s.slug, "name": s.name, "started": s.started} for s in series],
-        "games": [_game_out(g, c) for g, c in rows],
+        "games": [{**_game_out(g, c), **marks[g.id]} for g, c in rows],
         "games_total": total,
     }
 
 
 @router.get("/series/{slug}")
-def get_series(slug: str, _: User = Depends(current_user), db: Session = Depends(get_session)) -> dict:
+def get_series(slug: str, user: User = Depends(current_user), db: Session = Depends(get_session)) -> dict:
     s = db.scalar(select(Series).where(Series.slug == slug))
     if s is None:
-        raise HTTPException(status_code=404, detail="No such series.")
+        raise HTTPException(status_code=404, detail=tr("No such series."))
     word = sort_title(s.name)
     groups: list[dict] = []
     total = 0
@@ -154,6 +159,7 @@ def get_series(slug: str, _: User = Depends(current_user), db: Session = Depends
             .order_by(Console.released.is_(None), Console.released, Console.name, Game.sort_title)
             .limit(SERIES_GAME_LIMIT)
         ).all()
+        marks = ownership(db, user, [g.id for g, _ in rows])
         by_console: dict[str, dict] = {}
         for g, c in rows:
             group = by_console.get(c.slug)
@@ -161,7 +167,9 @@ def get_series(slug: str, _: User = Depends(current_user), db: Session = Depends
                 group = by_console[c.slug] = {"console": _console_link(c), "games": []}
                 groups.append(group)
             out = _game_out(g, c)
-            group["games"].append({k: out[k] for k in ("slug", "title", "variant", "regions")})
+            group["games"].append(
+                {**{k: out[k] for k in ("slug", "title", "variant", "regions")}, **marks[g.id]}
+            )
     return {
         "slug": s.slug,
         "name": s.name,

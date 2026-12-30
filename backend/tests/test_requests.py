@@ -170,6 +170,19 @@ def test_the_page_follows_the_request(kid, requestarr):
     assert kid.get(ZELDA).json()["request"]["status"] == "failed"
 
 
+def test_every_game_list_shows_the_request(kid, requestarr):
+    want(kid)
+    requestarr.requests[1]["status"] = "approved"
+    kid.get(ZELDA)  # brings the status up to date
+    found = kid.get("/api/search", params={"q": "zelda"}).json()["games"][0]
+    assert found["request"] == {"status": "approved", "note": None} and found["wanted"] is True
+    listed = kid.get("/api/consoles/nes/games").json()["games"]
+    assert [g["request"]["status"] for g in listed if g["request"]] == ["approved"]
+    # My games counts both lists for the buttons.
+    mine = kid.get("/api/me/games", params={"list": "own"}).json()
+    assert mine["mark_counts"] == {"own": 0, "want": 1}
+
+
 def test_unticking_takes_back_a_waiting_request(kid, requestarr):
     want(kid)
     assert want(kid, mark=None)["request"] is None
@@ -272,7 +285,7 @@ def test_settings_can_check_requestarr(admin_client, requestarr, monkeypatch):
     assert admin_client.post("/api/data/requestarr/check").json() == {
         "ok": True,
         "detail": "Requestarr 0.9.0 answered and took the key. "
-        "You aren't linked to a Requestarr profile yet; link yourself on Profiles.",
+        "You aren't linked to a Requestarr profile yet; link yourself on Users.",
     }
     link(admin_client, my_id(admin_client), "boss")
     assert admin_client.post("/api/data/requestarr/check").json()["detail"].endswith("You are Boss there.")
@@ -281,7 +294,7 @@ def test_settings_can_check_requestarr(admin_client, requestarr, monkeypatch):
     assert (
         admin_client.post("/api/data/requestarr/check")
         .json()["detail"]
-        .endswith("It has no profile named Boss any more; link yourself again on Profiles.")
+        .endswith("It has no profile named Boss any more; link yourself again on Users.")
     )
     monkeypatch.setattr(settings, "requestarr_api_key", "wrong")
     assert admin_client.post("/api/data/requestarr/check").json() == {
@@ -329,9 +342,7 @@ def test_a_profile_made_again_under_the_same_name(app, admin_client, kid, reques
     assert (
         admin_client.post("/api/data/requestarr/check")
         .json()["detail"]
-        .endswith(
-            "Its Boss was removed and made again since you were linked; link yourself again on Profiles."
-        )
+        .endswith("Its Boss was removed and made again since you were linked; link yourself again on Users.")
     )
     # Linking kid again pins the new one.
     kid_id = next(u["id"] for u in admin_client.get("/api/users").json() if u["username"] == "kid")

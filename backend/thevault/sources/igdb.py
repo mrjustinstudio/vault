@@ -20,6 +20,7 @@ from collections.abc import Iterator
 import httpx
 
 from .. import __version__, connections
+from ..words import keep, tr
 from . import http as net
 
 log = logging.getLogger(__name__)
@@ -31,8 +32,10 @@ GAP_SECONDS = 0.26  # IGDB allows 4 requests a second
 PAGE = 500  # IGDB's largest page
 MAX_PICTURE_BYTES = 4_000_000
 
-NOT_SET = "Paste your Twitch app's Client ID and secret on Settings > Connections > IGDB (Twitch) first."
-KEY_REFUSED = (
+NOT_SET = keep(
+    "Paste your Twitch app's Client ID and secret on Settings > Connections > IGDB (Twitch) first."
+)
+KEY_REFUSED = keep(
     "Twitch turned the Client ID and secret down. Check both at dev.twitch.tv, then paste them "
     "again on Settings > Connections."
 )
@@ -95,7 +98,7 @@ class Igdb:
     def __init__(self, app: connections.TwitchApp | None = None) -> None:
         self.app = app or connections.igdb()
         if not self.app.ready:
-            raise Refused(NOT_SET)
+            raise Refused(tr(NOT_SET))
         self.http = _client()
 
     def __enter__(self) -> Igdb:
@@ -123,7 +126,7 @@ class Igdb:
         except httpx.HTTPError as e:
             raise net.SourceError(f"id.twitch.tv couldn't be reached ({type(e).__name__})") from e
         if r.status_code in (400, 401, 403):
-            raise Refused(KEY_REFUSED)
+            raise Refused(tr(KEY_REFUSED))
         if r.status_code >= 300:
             raise net.SourceError(f"id.twitch.tv answered {r.status_code}")
         try:
@@ -171,7 +174,7 @@ class Igdb:
                 signed_again = True
                 continue
             if r.status_code in (401, 403):
-                raise Refused(KEY_REFUSED)
+                raise Refused(tr(KEY_REFUSED))
             if r.status_code == 400:
                 raise BadQuery(_said(r))
             if r.status_code == 429 or r.status_code >= 500:
@@ -206,7 +209,7 @@ class Igdb:
         """Sign in afresh and ask one small question. Returns a line for the page."""
         self._sign_in(fresh=True)
         self.query("platforms", "fields id; limit 1;")
-        return "Twitch took the Client ID and secret, and IGDB answered."
+        return tr("Twitch took the Client ID and secret, and IGDB answered.")
 
 
 def check(client_id: str, secret: str) -> str:

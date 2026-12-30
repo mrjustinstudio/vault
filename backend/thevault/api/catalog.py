@@ -15,6 +15,7 @@ from .. import server_settings
 from ..auth import current_user
 from ..db import get_session
 from ..models import Company, Console, Picture, Series, User
+from ..words import tr
 from .games import counts_by_console, game_counts
 from .pictures import picture_out
 
@@ -139,7 +140,7 @@ def get_console(slug: str, _: User = Depends(current_user), db: Session = Depend
     consoles = _all_consoles(db)
     c = next((x for x in consoles if x.slug == slug), None)
     if c is None:
-        raise HTTPException(status_code=404, detail="No such console.")
+        raise HTTPException(status_code=404, detail=tr("No such console."))
     by_slug = spans(consoles)
     by_qid = {x.wikidata_id: x for x in consoles if x.wikidata_id}
     maker = db.get(Company, c.maker_id) if c.maker_id else None
@@ -175,7 +176,7 @@ def get_console(slug: str, _: User = Depends(current_user), db: Session = Depend
 @router.get("/years/{year}")
 def get_year(year: int, _: User = Depends(current_user), db: Session = Depends(get_session)) -> dict:
     if not EARLIEST_YEAR <= year <= this_year() + 1:
-        raise HTTPException(status_code=404, detail="No such year.")
+        raise HTTPException(status_code=404, detail=tr("No such year."))
     consoles = _all_consoles(db)
     by_slug = spans(consoles)
     pictures = _pictures(db, {c.picture_id for c in consoles})
@@ -218,7 +219,7 @@ def get_year(year: int, _: User = Depends(current_user), db: Session = Depends(g
 def get_company(slug: str, _: User = Depends(current_user), db: Session = Depends(get_session)) -> dict:
     company = db.scalar(select(Company).where(Company.slug == slug))
     if company is None:
-        raise HTTPException(status_code=404, detail="No such company.")
+        raise HTTPException(status_code=404, detail=tr("No such company."))
     consoles = _all_consoles(db)
     by_slug = spans(consoles)
     made = sorted(

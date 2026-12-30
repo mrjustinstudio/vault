@@ -1,4 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Follows the browser's light or dark setting: the light tile
+       (icons/icon-light.svg) or the dark one (icons/icon-dark.svg). -->
+  <style>
+    .dark { display: none; }
+    @media (prefers-color-scheme: dark) {
+      .light { display: none; }
+      .dark { display: inline; }
+    }
+  </style>
+  <g class="light">
+  <rect width="64" height="64" rx="14" fill="#f3efe7"/>
+  <g transform="translate(8 8) scale(1.5)" fill="none" stroke="#945024" stroke-linecap="round">
+    <circle cx="16" cy="16" r="14.5" stroke-width="2"/>
+    <circle cx="16" cy="16" r="10" stroke-width="1" opacity=".55"/>
+    <path stroke-width="1.6" d="M16 16L16.00 8.50 M16 16L22.50 12.25 M16 16L22.50 19.75 M16 16L16.00 23.50 M16 16L9.50 19.75 M16 16L9.50 12.25"/>
+    <g fill="#945024" stroke="none">
+      <circle cx="16" cy="16" r="2.6"/>
+      <rect x=".5" y="9" width="2.5" height="4" rx=".8"/>
+      <rect x=".5" y="19" width="2.5" height="4" rx=".8"/>
+    </g>
+  </g>
+  </g>
+  <g class="dark">
   <rect width="64" height="64" rx="14" fill="#111316"/>
   <g transform="translate(8 8) scale(1.5)" fill="none" stroke="#d0814a" stroke-linecap="round">
     <circle cx="16" cy="16" r="14.5" stroke-width="2"/>
@@ -9,5 +32,6 @@
       <rect x=".5" y="9" width="2.5" height="4" rx=".8"/>
       <rect x=".5" y="19" width="2.5" height="4" rx=".8"/>
     </g>
+  </g>
   </g>
 </svg>

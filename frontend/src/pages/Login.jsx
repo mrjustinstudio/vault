@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api.js';
+import { t } from '../i18n.js';
 
 export default function Login({ onDone }) {
   const [username, setUsername] = useState('');
@@ -24,13 +25,13 @@ export default function Login({ onDone }) {
 
   return (
     <form onSubmit={submit} className="space-y-3">
-      <input className="field" placeholder="User name" aria-label="User name" autoComplete="username"
+      <input className="field" placeholder={t('User name')} aria-label={t('User name')} autoComplete="username"
         value={username} onChange={(e) => setUsername(e.target.value)} />
-      <input className="field" type="password" placeholder="Password" aria-label="Password"
+      <input className="field" type="password" placeholder={t('Password')} aria-label={t('Password')}
         autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      <button className="btn w-full" disabled={busy || !username || !password}>Sign in</button>
-      <p className="text-xs text-muted">Forgot your password? Ask whoever runs this server to reset it.</p>
+      <button className="btn w-full" disabled={busy || !username || !password}>{t('Sign in')}</button>
+      <p className="text-xs text-muted">{t('Forgot your password? Ask whoever runs this server to reset it.')}</p>
     </form>
   );
 }

@@ -19,10 +19,13 @@ from sqlalchemy.orm import Session
 
 from ..auth import current_user
 from ..db import get_session
-from ..models import Console, Game, GameVersion, IgdbGame, IgdbMatch, User
+from ..models import Company, Console, Game, GameVersion, IgdbGame, IgdbMatch, IgdbRelated, Series, User
 from ..services import igdb
 from ..sources.datfiles import buckets, sort_title
-from .marks import owned_clause, ownership, wanted_clause
+from ..text import name_key
+from ..words import tr
+from .covers import covers, pictures_for
+from .marks import PlayStatus, owned_clause, ownership, play_clause, wanted_clause
 
 router = APIRouter(tags=["games"])
 
@@ -34,7 +37,7 @@ _IN = {"na": Game.in_na, "eu": Game.in_eu, "jp": Game.in_jp}
 def _console(db: Session, slug: str) -> Console:
     c = db.scalar(select(Console).where(Console.slug == slug))
     if c is None:
-        raise HTTPException(status_code=404, detail="No such console.")
+        raise HTTPException(status_code=404, detail=tr("No such console."))
     return c
 
 
@@ -87,24 +90,157 @@ def _regions(g: Game) -> list[str]:
     return [r for r in REGIONS if getattr(g, f"in_{r}")]
 
 
-def covers(db: Session, game_ids: list[int], size: str = "cover_small") -> dict[int, str]:
-    """Cover links for games that have one, while pictures are on."""
-    if not game_ids or not igdb.pictures_on(db):
-        return {}
-    rows = db.execute(
-        select(IgdbMatch.game_id, IgdbGame.cover)
-        .join(IgdbGame, IgdbGame.id == IgdbMatch.igdb_id)
-        .where(IgdbMatch.game_id.in_(game_ids), IgdbGame.cover.is_not(None))
-    )
-    return {gid: igdb.picture_link(size, cover) for gid, cover in rows}
-
-
 _PLAYERS = {
     "offlinemax": "offline",
     "offlinecoopmax": "offline_coop",
     "onlinemax": "online",
     "onlinecoopmax": "online_coop",
 }
+
+
+def name_links(db: Session, model, names: list[str]) -> dict[str, str]:
+    """The page each name has here (a company or a series), by slug. The
+    same name in any case wins; then the same name without "The" or "Inc.",
+    when only one page has it. Names with no page are left out."""
+    if not names:
+        return {}
+    exact: dict[str, set[str]] = {}
+    keyed: dict[str, set[str]] = {}
+    for name, slug in db.execute(select(model.name, model.slug)):
+        exact.setdefault(name.casefold(), set()).add(slug)
+        keyed.setdefault(name_key(name), set()).add(slug)
+    out = {}
+    for n in names:
+        found = exact.get(n.casefold()) or (keyed.get(name_key(n)) if name_key(n) else None)
+        if found and len(found) == 1:
+            out[n] = next(iter(found))
+    return out
+
+
+def also_on(db: Session, c: Console, g: Game) -> list[dict]:
+    """The same game on other consoles: the games matched to the same IGDB
+    game, or, without a match, those with the very same title."""
+    q = select(Game, Console).join(Console, Console.id == Game.console_id)
+    m = db.get(IgdbMatch, g.id)
+    if m is not None:
+        q = q.join(IgdbMatch, IgdbMatch.game_id == Game.id).where(IgdbMatch.igdb_id == m.igdb_id)
+    else:
+        q = q.where(Game.sort_title == g.sort_title)
+    rows = db.execute(
+        q.where(Game.console_id != c.id, Game.listed.is_(True))
+        .order_by(Console.released.is_(None), Console.released, Console.name, Game.sort_title, Game.id)
+        .limit(40)
+    ).all()
+    return [
+        {
+            "console": {"slug": oc.slug, "name": oc.name, "short_name": oc.short_name},
+            "slug": og.slug,
+            "title": og.title,
+            "variant": og.variant,
+        }
+        for og, oc in rows
+    ]
+
+
+# Each link IGDB keeps, read from the game that has it (forward) and from
+# the game it points at (back): A lists remake R, so R is a remake of A.
+_FORWARD = {
+    "edition_of": "edition_of",
+    "parent": "parent",
+    "remake": "remakes",
+    "remaster": "remasters",
+    "port": "ports",
+    "dlc": "dlc",
+    "bundle": "bundles",
+    "similar": "similar",
+}
+_BACK = {
+    "edition_of": "editions",
+    "parent": "dlc",
+    "remake": "remake_of",
+    "remaster": "remaster_of",
+    "port": "port_of",
+    "dlc": "parent",
+    "bundle": "bundle_games",
+}
+# The order the groups show in, and how many games each shows at most.
+RELATED_ORDER = (
+    "edition_of",
+    "parent",
+    "remake_of",
+    "remaster_of",
+    "port_of",
+    "remakes",
+    "remasters",
+    "ports",
+    "editions",
+    "dlc",
+    "bundle_games",
+    "bundles",
+    "similar",
+)
+RELATED_SHOWN = 12
+
+
+def related_games(db: Session, c: Console, g: Game) -> list[dict]:
+    """Games IGDB links to this one that The Vault has: editions, DLC,
+    remakes, remasters, ports, bundles and similar games, in groups. A game
+    on several consoles shows once, on this console if it's here."""
+    m = db.get(IgdbMatch, g.id)
+    if m is None:
+        return []
+    groups: dict[str, list[int]] = {}
+    for kind, other in db.execute(
+        select(IgdbRelated.kind, IgdbRelated.other_id).where(IgdbRelated.igdb_id == m.igdb_id)
+    ):
+        if kind in _FORWARD:
+            groups.setdefault(_FORWARD[kind], []).append(other)
+    for kind, other in db.execute(
+        select(IgdbRelated.kind, IgdbRelated.igdb_id)
+        .where(IgdbRelated.other_id == m.igdb_id, IgdbRelated.kind.in_(list(_BACK)))
+        .order_by(IgdbRelated.igdb_id)
+    ):
+        groups.setdefault(_BACK[kind], []).append(other)
+    wanted = {i for ids in groups.values() for i in ids} - {m.igdb_id}
+    if not wanted:
+        return []
+    best: dict[int, tuple[Game, Console]] = {}
+    rows = db.execute(
+        select(IgdbMatch.igdb_id, Game, Console)
+        .join(Game, Game.id == IgdbMatch.game_id)
+        .join(Console, Console.id == Game.console_id)
+        .where(IgdbMatch.igdb_id.in_(wanted), Game.listed.is_(True))
+        .order_by(Console.id != c.id, Console.released.is_(None), Console.released, Game.sort_title, Game.id)
+    )
+    for igdb_id, og, oc in rows:
+        best.setdefault(igdb_id, (og, oc))
+    out = []
+    for kind in RELATED_ORDER:
+        seen: set[int] = set()
+        picked = []
+        for i in groups.get(kind, []):
+            if i in best and i not in seen:
+                seen.add(i)
+                picked.append(best[i])
+        if picked:
+            out.append((kind, picked[:RELATED_SHOWN]))
+    cover = covers(db, [og.id for _, games in out for og, _ in games])
+    return [
+        {
+            "kind": kind,
+            "games": [
+                {
+                    "slug": og.slug,
+                    "title": og.title,
+                    "variant": og.variant,
+                    "console": {"slug": oc.slug, "name": oc.name, "short_name": oc.short_name},
+                    "cover": cover.get(og.id),
+                }
+                for og, oc in games
+            ],
+        }
+        for kind, games in out
+    ]
 
 
 def igdb_out(db: Session, c: Console, g: Game) -> dict | None:
@@ -143,6 +279,13 @@ def igdb_out(db: Session, c: Console, g: Game) -> dict | None:
         },
         "releases": dates,
         "players": players,
+        # Developers, publishers and series that have a page here.
+        "links": {
+            "companies": name_links(
+                db, Company, [*(d.get("developers") or []), *(d.get("publishers") or [])]
+            ),
+            "series": name_links(db, Series, d.get("series") or []),
+        },
         "videos": [
             {"name": v["name"], "url": f"https://www.youtube.com/watch?v={quote(v['id'])}"}
             for v in d.get("videos", [])
@@ -170,6 +313,7 @@ def list_games(
     q: str | None = Query(None, max_length=100),
     unlicensed: bool = False,
     show: Literal["all", "mine", "missing", "wanted"] = "all",
+    play: PlayStatus | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=MAX_PAGE),
     user: User = Depends(current_user),
@@ -185,6 +329,8 @@ def list_games(
         where.append(~owned_clause(user))
     elif show == "wanted":
         where.append(wanted_clause(user))
+    if play is not None:
+        where.append(play_clause(user, play))
     if region != "all":
         where.append(_IN[region].is_(True))
     text = " ".join((q or "").split())
@@ -226,7 +372,7 @@ def list_games(
         ).all()
     )
     marks = ownership(db, user, [g.id for g in rows])
-    cover = covers(db, [g.id for g in rows])
+    pictures = pictures_for(db, [g.id for g in rows])
     return {
         "console": {"slug": c.slug, "name": c.name, "short_name": c.short_name},
         "total": total,
@@ -243,7 +389,7 @@ def list_games(
                 "regions": _regions(g),
                 "unlicensed": g.unlicensed,
                 "versions": versions.get(g.id, 0),
-                "cover": cover.get(g.id),
+                **pictures[g.id],
                 **marks[g.id],
             }
             for g in rows
@@ -258,7 +404,7 @@ def get_game(
     c = _console(db, slug)
     g = db.scalar(select(Game).where(Game.console_id == c.id, Game.slug == game_slug))
     if g is None:
-        raise HTTPException(status_code=404, detail="No such game.")
+        raise HTTPException(status_code=404, detail=tr("No such game."))
     versions = db.scalars(select(GameVersion).where(GameVersion.game_id == g.id).order_by(GameVersion.id))
     names = {r: getattr(g, f"title_{r}") for r in REGIONS}
     return {
@@ -273,6 +419,8 @@ def get_game(
         "listed": g.listed,
         "source": g.source,
         "igdb": igdb_out(db, c, g),
+        "also_on": also_on(db, c, g),
+        "related": related_games(db, c, g),
         **ownership(db, user, [g.id], refresh=True)[g.id],
         "server_games_mine": user.counts_server_games,
         "versions": [

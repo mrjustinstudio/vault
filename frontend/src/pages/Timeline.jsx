@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { KINDS, ordinal, runText } from '../format.js';
+import { KINDS, generationName, runText } from '../format.js';
+import { t } from '../i18n.js';
 import { useApi } from '../useApi.js';
-import { Waiting } from '../parts.jsx';
+import { NoGameData, Waiting } from '../parts.jsx';
 
 // The main feature: every console as a bar from launch to the year it
 // stopped, grouped by generation. Wide screens scroll left to right with
@@ -19,7 +20,7 @@ function years(first, last) {
 
 function Legend() {
   return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" aria-label="What the colors mean">
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" aria-label={t('What the colors mean')}>
       {Object.entries(KINDS).map(([kind, k]) => (
         <li key={kind} className="flex items-center gap-1.5">
           <span className={`inline-block h-2.5 w-5 rounded-xs ${k.bar}`} aria-hidden="true" />
@@ -28,7 +29,7 @@ function Legend() {
       ))}
       <li className="flex items-center gap-1.5">
         <span className="inline-block h-2.5 w-5 rounded-xs bg-copper fade-end" aria-hidden="true" />
-        End date not known
+        {t('End date not known')}
       </li>
     </ul>
   );
@@ -43,13 +44,13 @@ function Bars({ consoles, first, last }) {
   const left = (year) => (year - first) * perYear;
 
   return (
-    <section aria-label="Timeline, left to right" className="hidden space-y-3 md:block">
+    <section aria-label={t('Timeline, left to right')} className="hidden space-y-3 md:block">
       <div className="flex items-center gap-2">
         <button type="button" className="btn-quiet" onClick={() => setZoom(zoom - 1)} disabled={zoom === 0}>
-          Zoom out
+          {t('Zoom out')}
         </button>
         <button type="button" className="btn-quiet" onClick={() => setZoom(zoom + 1)} disabled={zoom === ZOOMS.length - 1}>
-          Zoom in
+          {t('Zoom in')}
         </button>
       </div>
       <div className="overflow-x-auto rounded-lg border border-line bg-panel">
@@ -74,7 +75,7 @@ function Bars({ consoles, first, last }) {
           {generations.map((g) => (
             <div key={g}>
               <p className="sticky left-0 inline-block px-3 pb-1 pt-3 text-xs uppercase tracking-wider text-muted">
-                {ordinal(g)} generation
+                {generationName(g)}
               </p>
               {consoles
                 .filter((c) => c.generation === g)
@@ -90,8 +91,8 @@ function Bars({ consoles, first, last }) {
                     <div className="relative h-full flex-1">
                       <Link
                         to={`/consoles/${c.slug}`}
-                        aria-label={`${c.name}, ${runText(c)}`}
-                        title={`${c.name}: ${runText(c)}`}
+                        aria-label={t('{name}, {run}', { name: c.name, run: runText(c) })}
+                        title={t('{name}: {run}', { name: c.name, run: runText(c) })}
                         className={`absolute top-1.5 h-4 rounded-xs ${KINDS[c.kind] ? KINDS[c.kind].bar : 'bg-muted'} ${
                           c.end_status === 'unknown' ? 'fade-end' : ''
                         }`}
@@ -110,7 +111,7 @@ function Bars({ consoles, first, last }) {
 
 function ByYear({ consoles, first, last }) {
   return (
-    <section aria-label="Timeline, by year" className="md:hidden">
+    <section aria-label={t('Timeline, by year')} className="md:hidden">
       <ol className="border-l border-line">
         {years(first, last).map((y) => {
           const launched = consoles.filter((c) => c.start === y);
@@ -134,7 +135,7 @@ function ByYear({ consoles, first, last }) {
                 ))}
                 {ended.map((c) => (
                   <Link key={`end-${c.slug}`} to={`/consoles/${c.slug}`} className="tap px-1 py-1 text-xs text-muted">
-                    {c.short_name} ends
+                    {t('{name} ends', { name: c.short_name })}
                   </Link>
                 ))}
               </div>
@@ -147,21 +148,19 @@ function ByYear({ consoles, first, last }) {
 }
 
 export default function Timeline() {
-  const { data, error } = useApi('/consoles');
-  if (!data) return <Waiting error={error} />;
+  const { data, error, details, reload } = useApi('/consoles');
+  if (!data) return <Waiting error={error} details={details} onRetry={reload} shape="card" />;
   const dated = data.consoles.filter((c) => c.start !== null);
   const undated = data.consoles.filter((c) => c.start === null);
 
   return (
     <div className="space-y-4">
       <div>
-        <p className="shelfmark">Timeline</p>
-        <h2 className="mt-1 text-2xl font-semibold">Every console, launch to last year</h2>
+        <p className="shelfmark">{t('Timeline')}</p>
+        <h1 className="mt-1 text-2xl font-semibold">{t('Every console, launch to last year')}</h1>
       </div>
       {dated.length === 0 ? (
-        <p className="card text-sm text-muted">
-          No launch dates yet. An admin loads them from Settings.
-        </p>
+        <NoGameData what="list of consoles and their launch dates" />
       ) : (
         <>
           <Legend />
@@ -172,7 +171,7 @@ export default function Timeline() {
       {undated.length > 0 && (
         <section className="card text-sm" aria-labelledby="no-launch-date">
           <h3 id="no-launch-date" className="font-medium">
-            No launch date yet
+            {t('No launch date yet')}
           </h3>
           {/* Buttons, not a line of text, so each name is easy to tap on a phone. */}
           <ul className="mt-2 flex flex-wrap gap-1.5">

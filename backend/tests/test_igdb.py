@@ -465,6 +465,61 @@ def test_the_game_page_shows_igdb_details(admin_client, saved):
     }
 
 
+def test_related_games_read_both_ways(admin_client, saved):
+    mega = next(g for g in saved.games if g["id"] == 1001)
+    zelda = next(g for g in saved.games if g["id"] == 1010)
+    # Mega Man 2 (1080) isn't on the lists, so it can't show.
+    mega["similar_games"] = [1010, 1080, 1040]
+    zelda["remakes"] = [1001]
+    igdb.run()
+    rel = game_page(admin_client)["related"]
+    assert [r["kind"] for r in rel] == ["remake_of", "similar"]
+    assert [g["slug"] for g in rel[0]["games"]] == ["the-legend-of-zelda"]
+    assert [g["slug"] for g in rel[1]["games"]] == ["the-legend-of-zelda", "super-mario-bros"]
+    first = rel[1]["games"][0]
+    assert first["console"] == {"slug": "nes", "name": "Nintendo Entertainment System", "short_name": "NES"}
+    assert first["title"] == "The Legend of Zelda" and "cover" in first
+    # The other way: Zelda lists Mega Man as its remake.
+    back = game_page(admin_client, slug="the-legend-of-zelda")["related"]
+    assert [(r["kind"], [g["slug"] for g in r["games"]]) for r in back] == [("remakes", ["mega-man"])]
+    # A game with no links has none.
+    assert game_page(admin_client, slug="1942")["related"] == []
+
+
+def test_related_games_wait_for_a_reading_and_older_fields_do(saved, monkeypatch):
+    saved.rejected = {"remakes"}
+    igdb.run()
+    run = last_run()
+    assert run.ok is True and "related games" not in (run.problems or "")
+    asked = [b for b in saved.bodies if "platforms = (" in b]
+    assert asked and all("similar_games" in b and "remakes" not in b for b in asked)
+    # A version that keeps more about each game reads IGDB again soon.
+    assert runner.is_due(igdb.SOURCE) is False
+    monkeypatch.setattr(igdb, "DETAIL_VERSION", igdb.DETAIL_VERSION + 1)
+    assert runner.is_due(igdb.SOURCE) is True
+
+
+def test_related_links_are_tidy():
+    row = {
+        "id": 5,
+        "similar_games": [6, 7, 6, 5, True, "8", {"id": 9}],
+        "dlcs": [10],
+        "expansions": [10, 11],
+        "version_parent": 4,
+        "parent_game": None,
+    }
+    assert igdb.related(row) == [
+        ("similar", 6),
+        ("similar", 7),
+        ("similar", 9),
+        ("dlc", 10),
+        ("dlc", 11),
+        ("edition_of", 4),
+    ]
+    many = {"id": 1, "similar_games": list(range(100, 200))}
+    assert len(igdb.related(many)) == igdb.MAX_RELATED
+
+
 def test_a_game_without_a_match_has_no_details(admin_client, saved):
     igdb.run()
     with SessionLocal() as db:
@@ -484,7 +539,7 @@ def test_pictures_are_on_until_switched_off(app, admin_client, saved):
     d = game_page(admin_client)["igdb"]
     assert d["cover"] is None and d["screenshots"] == []
     rows = admin_client.get("/api/consoles/nes/games").json()["games"]
-    assert all(g["cover"] is None for g in rows)
+    assert all(g["cover"] is None and g["poster"] is None for g in rows)
     assert admin_client.get(url).status_code == 404
     assert saved.calls["image"] == 0
 
@@ -502,6 +557,11 @@ def test_pictures_are_on_until_switched_off(app, admin_client, saved):
         == "/api/pictures/igdb/cover_small/co1abc.jpg"
     )
     assert next(g for g in rows if g["slug"] == "super-mario-bros")["cover"] is None
+    # The poster grid gets the bigger cover, on both game lists.
+    assert next(g for g in rows if g["slug"] == "mega-man")["poster"] == url
+    admin_client.put("/api/consoles/nes/games/mega-man/mark", json={"mark": "own"})
+    mine = admin_client.get("/api/me/games", params={"list": "own"}).json()["games"]
+    assert [(g["slug"], g["poster"]) for g in mine] == [("mega-man", url)]
 
     # Downloaded once, then served from this server.
     r = admin_client.get(url)

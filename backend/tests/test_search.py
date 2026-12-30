@@ -36,6 +36,12 @@ def test_games_by_title_in_any_region(library):
         "variant": None,
         "console": {"slug": "nes", "name": "Nintendo Entertainment System", "short_name": "NES"},
         "regions": ["na", "eu", "jp"],
+        "mark": None,
+        "server": None,
+        "owned": False,
+        "wanted": False,
+        "request": None,
+        "play": None,
     }
     assert [s["slug"] for s in body["series"]] == ["super-mario"]
     assert titles(find(library, "rockman")) == [("Mega Man", "NES")]
@@ -116,6 +122,12 @@ def test_a_series_page(library):
                     "title": "Super Mario Bros.",
                     "variant": None,
                     "regions": ["na", "eu", "jp"],
+                    "mark": None,
+                    "server": None,
+                    "owned": False,
+                    "wanted": False,
+                    "request": None,
+                    "play": None,
                 }
             ],
         }
@@ -124,6 +136,15 @@ def test_a_series_page(library):
     assert ff["developer"]["name"] == "Square"
     assert [g["console"]["slug"] for g in ff["consoles"]] == ["ps1"]
     assert library.get("/api/series/nothing").status_code == 404
+
+
+def test_search_and_series_say_what_you_own(library):
+    r = library.put("/api/consoles/nes/games/super-mario-bros/mark", json={"mark": "own"})
+    assert r.status_code == 200, r.text
+    found = find(library, "mario")["games"][0]
+    assert found["owned"] is True and found["mark"] == "own"
+    series = library.get("/api/series/super-mario").json()["consoles"][0]["games"][0]
+    assert series["owned"] is True and series["wanted"] is False
 
 
 def test_search_needs_sign_in(app, library):

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatSize, formatUnits, kindLabel, ordinal, runText } from './format.js';
+import { formatDate, formatDay, formatMoment, formatSize, formatUnits, formatWhen, kindLabel, ordinal, runText } from './format.js';
 
 describe('format', () => {
   it('shows dates as precisely as they are known', () => {
@@ -41,5 +41,31 @@ describe('formatSize', () => {
     expect(formatSize(4700000000)).toBe('4.4 GB');
     expect(formatSize(512)).toBe('512 bytes');
     expect(formatSize(null)).toBe('');
+  });
+});
+
+describe('moments', () => {
+  // Built from local parts, so the test reads the same in any time zone.
+  const at = new Date(2026, 11, 29, 13, 4, 5);
+
+  it('reads "Dec 29, 2026" and "1:04 PM" everywhere', () => {
+    expect(formatDay(at)).toBe('Dec 29, 2026');
+    expect(formatMoment(at)).toBe('Dec 29, 2026, 1:04 PM');
+    expect(formatMoment(at.toISOString(), { seconds: true })).toBe('Dec 29, 2026, 1:04:05 PM');
+  });
+
+  it('says how long ago, or how soon, under a day away', () => {
+    const now = at.getTime();
+    expect(formatWhen(new Date(now - 20 * 1000), now)).toBe('just now');
+    expect(formatWhen(new Date(now - 5 * 60 * 1000), now)).toBe('5 minutes ago');
+    expect(formatWhen(new Date(now - 2 * 3600 * 1000), now)).toBe('2 hours ago');
+    expect(formatWhen(new Date(now + 3 * 3600 * 1000), now)).toBe('in 3 hours');
+    expect(formatWhen(new Date(now - 26 * 3600 * 1000), now)).toBe('Dec 28, 2026, 11:04 AM');
+  });
+
+  it('leaves missing or broken values empty', () => {
+    expect(formatMoment(null)).toBe('');
+    expect(formatDay('not a date')).toBe('');
+    expect(formatWhen(undefined)).toBe('');
   });
 });

@@ -10,6 +10,8 @@ import hashlib
 import hmac
 import secrets
 
+from .words import tr
+
 ITERATIONS = 600_000
 MIN_LENGTH = 8
 MAX_LENGTH = 256
@@ -50,11 +52,11 @@ def _burn(password: str) -> None:
 def password_problem(password: str, username: str | None = None) -> str | None:
     """Why ``password`` can't be used, or None when it's fine."""
     if len(password) < MIN_LENGTH:
-        return f"Passwords need at least {MIN_LENGTH} characters."
+        return tr("Passwords need at least {n} characters.", n=MIN_LENGTH)
     if len(password) > MAX_LENGTH:
-        return f"Passwords can have at most {MAX_LENGTH} characters."
+        return tr("Passwords can have at most {n} characters.", n=MAX_LENGTH)
     if not password.strip():
-        return "Passwords can't be only spaces."
+        return tr("Passwords can't be only spaces.")
     if username and password.strip().lower() == username.strip().lower():
-        return "The password can't be the same as the user name."
+        return tr("The password can't be the same as the user name.")
     return None

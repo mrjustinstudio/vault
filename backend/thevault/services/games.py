@@ -34,12 +34,13 @@ from ..db import SessionLocal
 from ..models import Game, GameVersion, LoadRun, Setting, utcnow
 from ..sources import datfiles
 from ..text import slugify
+from ..words import keep
 from .reference import seed_consoles
 
 log = logging.getLogger(__name__)
 
 SOURCE = "games"
-NO_FOLDER = (
+NO_FOLDER = keep(
     "Set THEVAULT_LISTS_DIR to the folder that holds the No-Intro and Redump lists, restart The "
     "Vault, and try again."
 )

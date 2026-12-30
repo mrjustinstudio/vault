@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api.js';
+import { t } from '../i18n.js';
 
 export default function Setup({ onDone }) {
   const [code, setCode] = useState('');
@@ -12,7 +13,7 @@ export default function Setup({ onDone }) {
   const submit = async (e) => {
     e.preventDefault();
     if (password !== again) {
-      setError("The two passwords don't match.");
+      setError(t("The two passwords don't match."));
       return;
     }
     setBusy(true);
@@ -30,23 +31,25 @@ export default function Setup({ onDone }) {
   return (
     <form onSubmit={submit} className="space-y-3">
       <p className="text-sm text-muted">
-        This first profile is the admin. You'll make everyone else's profile after this.
+        {t("This first account is the admin. You'll add everyone else on Users after this.")}
       </p>
       <p className="text-sm text-muted">
-        The setup code proves you run this server. It's in The Vault's log (in Docker:{' '}
-        <code>docker logs vault</code>), and in <code>setup-code.txt</code> in its data folder.
+        {t("The setup code proves you run this server. It's in The Vault's log (in Docker: {command}), and in {file} in its data folder.", {
+          command: <code>docker logs vault</code>,
+          file: <code>setup-code.txt</code>,
+        })}
       </p>
-      <input className="field font-mono" placeholder="Setup code (XXXX-XXXX-XXXX)" aria-label="Setup code"
+      <input className="field font-mono" placeholder={t('Setup code (XXXX-XXXX-XXXX)')} aria-label={t('Setup code')}
         autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
         value={code} onChange={(e) => setCode(e.target.value)} />
-      <input className="field" placeholder="User name" aria-label="User name" autoComplete="username"
+      <input className="field" placeholder={t('User name')} aria-label={t('User name')} autoComplete="username"
         value={username} onChange={(e) => setUsername(e.target.value)} />
-      <input className="field" type="password" placeholder="Password (8 or more characters)" aria-label="Password"
+      <input className="field" type="password" placeholder={t('Password (8 or more characters)')} aria-label={t('Password')}
         autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <input className="field" type="password" placeholder="Same password again" aria-label="Same password again"
+      <input className="field" type="password" placeholder={t('Same password again')} aria-label={t('Same password again')}
         autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      <button className="btn w-full" disabled={busy || !code.trim() || !username || !password}>Make admin profile</button>
+      <button className="btn w-full" disabled={busy || !code.trim() || !username || !password}>{t('Make admin account')}</button>
     </form>
   );
 }

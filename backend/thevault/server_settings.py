@@ -13,7 +13,14 @@ from .models import Setting
 
 # Which region's game names and release dates show first.
 REGIONS = ("na", "eu", "jp")
-DEFAULTS: dict[str, str] = {"first_region": "na"}
+# Daily backups (on/off) and how many to keep (1-30); the daily check for a
+# new release (on/off).
+DEFAULTS: dict[str, str] = {
+    "first_region": "na",
+    "backup_daily": "on",
+    "backup_keep": "7",
+    "update_check": "on",
+}
 
 
 def read_all(db: Session) -> dict[str, str]:

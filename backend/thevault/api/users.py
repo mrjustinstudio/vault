@@ -1,4 +1,4 @@
-"""Profiles, for admins: make them, change their role, turn them off, reset
+"""Users, for admins: make them, change their role, turn them off, reset
 a forgotten password, remove them."""
 
 from __future__ import annotations
@@ -11,11 +11,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..auth import require_admin
+from ..auth import require_admin, require_signed_in_admin
 from ..db import get_session
 from ..models import ROLE_ADMIN, User
 from ..passwords import hash_password, password_problem
-from ..services import requesting
+from ..services import events, requesting
+from ..words import tr
 from .common import clean_username, user_out, username_key
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ class PasswordReset(BaseModel):
 def _get(db: Session, user_id: int) -> User:
     user = db.get(User, user_id)
     if user is None:
-        raise HTTPException(status_code=404, detail="No such profile.")
+        raise HTTPException(status_code=404, detail=tr("No such user."))
     return user
 
 
@@ -75,7 +76,7 @@ def create_user(
 ) -> dict:
     name = clean_username(body.username)
     if db.scalar(select(User).where(User.username_key == username_key(name))):
-        raise HTTPException(status_code=409, detail="That user name is taken.")
+        raise HTTPException(status_code=409, detail=tr("That user name is taken."))
     problem = password_problem(body.password, name)
     if problem:
         raise HTTPException(status_code=422, detail=problem)
@@ -88,6 +89,8 @@ def create_user(
         must_change_password=body.must_change_password,
     )
     db.add(user)
+    db.flush()
+    events.record(db, "user.add", by=admin, target_user=user)
     db.commit()
     log.info("Profile %s (%s) created by profile %s", user.id, user.role, admin.id)
     return user_out(user)
@@ -103,9 +106,11 @@ def _requestarr_link(name: str | None) -> tuple[str | None, str | None]:
     try:
         found = requesting.lookup(name)
     except requesting.Problem as e:
-        raise HTTPException(status_code=502, detail=f"{e} Nothing was changed.") from e
+        raise HTTPException(
+            status_code=502, detail=tr("{problem} Nothing was changed.", problem=str(e))
+        ) from e
     if found is None:
-        raise HTTPException(status_code=422, detail=f"Requestarr has no profile named {name}.")
+        raise HTTPException(status_code=422, detail=tr("Requestarr has no profile named {name}.", name=name))
     return found
 
 
@@ -124,19 +129,28 @@ def update_user(
         "is_active" in fields and body.is_active is False and user.role == ROLE_ADMIN
     )
     if "is_active" in fields and body.is_active is False and user.id == admin.id:
-        raise HTTPException(status_code=409, detail="You can't turn off your own profile.")
+        raise HTTPException(status_code=409, detail=tr("You can't turn yourself off."))
     if losing_admin and user.is_active and _other_active_admins(db, user.id) == 0:
-        raise HTTPException(status_code=409, detail="There has to be at least one admin.")
+        raise HTTPException(status_code=409, detail=tr("There has to be at least one admin."))
     if "display_name" in fields:
         user.display_name = (body.display_name or "").strip() or None
-    if "role" in fields and body.role:
+    if "role" in fields and body.role and body.role != user.role:
         user.role = body.role
+        events.record(
+            db, "user.make_admin" if body.role == ROLE_ADMIN else "user.make_user", by=admin, target_user=user
+        )
     if "requestarr_name" in fields:
+        was = user.requestarr_name
         user.requestarr_name, user.requestarr_ref = _requestarr_link(body.requestarr_name)
-    if "is_active" in fields and body.is_active is not None:
+        if user.requestarr_name != was:
+            events.record(
+                db, "user.link" if user.requestarr_name else "user.unlink", by=admin, target_user=user
+            )
+    if "is_active" in fields and body.is_active is not None and body.is_active != user.is_active:
         if not body.is_active:
             user.session_epoch += 1  # signs them out now
         user.is_active = body.is_active
+        events.record(db, "user.turn_on" if body.is_active else "user.turn_off", by=admin, target_user=user)
     db.commit()
     return user_out(user)
 
@@ -145,7 +159,7 @@ def update_user(
 def reset_password(
     user_id: int,
     body: PasswordReset,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_signed_in_admin),
     db: Session = Depends(get_session),
 ) -> dict:
     """Give a profile a new password (for someone who forgot theirs). They
@@ -157,6 +171,7 @@ def reset_password(
     user.password_hash = hash_password(body.password)
     user.must_change_password = user.id != admin.id
     user.session_epoch += 1
+    events.record(db, "user.reset_password", by=admin, target_user=user)
     db.commit()
     log.info("Password of profile %s reset by profile %s", user.id, admin.id)
     return user_out(user)
@@ -168,9 +183,11 @@ def delete_user(
 ) -> None:
     user = _get(db, user_id)
     if user.id == admin.id:
-        raise HTTPException(status_code=409, detail="You can't remove your own profile.")
+        raise HTTPException(status_code=409, detail=tr("You can't remove yourself."))
     if user.role == ROLE_ADMIN and user.is_active and _other_active_admins(db, user.id) == 0:
-        raise HTTPException(status_code=409, detail="There has to be at least one admin.")
+        raise HTTPException(status_code=409, detail=tr("There has to be at least one admin."))
+    events.forget(db, user.id)
     db.delete(user)
+    events.record(db, "user.remove", by=admin)
     db.commit()
     log.info("Profile %s removed by profile %s", user_id, admin.id)

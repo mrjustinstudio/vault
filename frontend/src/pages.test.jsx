@@ -41,8 +41,8 @@ beforeEach(() => {
   localStorage.setItem('vault-theme', 'dark');
 });
 
-describe('Profiles', () => {
-  it('lists profiles and makes a new one', async () => {
+describe('Users', () => {
+  it('lists users and adds a new one', async () => {
     let profiles = [boss];
     const fetchMock = mockFetch({
       'GET /api/auth/status': status(boss),
@@ -58,7 +58,7 @@ describe('Profiles', () => {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText('New user name'), 'kid');
     await user.type(screen.getByLabelText('First password'), 'first pass 123');
-    await user.click(screen.getByRole('button', { name: 'Make profile' }));
+    await user.click(screen.getByRole('button', { name: 'Add user' }));
     expect(await screen.findByText('kid')).toBeInTheDocument();
     expect(screen.getByText(/^User · has to choose a password/)).toBeInTheDocument();
     expect(bodyOf(fetchMock, 'POST', '/api/users')).toEqual({ username: 'kid', password: 'first pass 123', role: 'user' });
@@ -77,12 +77,45 @@ describe('Settings', () => {
     renderAt('/settings');
     const user = userEvent.setup();
     expect(await screen.findByLabelText('North America')).toBeChecked();
+    // Greyed out until something changes.
+    expect(screen.getByRole('button', { name: 'No changes' })).toBeDisabled();
     await user.click(screen.getByLabelText('Japan'));
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'No changes' })).toBeDisabled();
     expect(bodyOf(fetchMock, 'PUT', '/api/settings')).toEqual({ first_region: 'jp' });
     expect(screen.getByLabelText('Japan')).toBeChecked();
     expect(screen.getByText('The Vault 0.1.0')).toBeInTheDocument();
+  });
+
+  it('asks before leaving with changes not saved, and saves with Ctrl+S', async () => {
+    const fetchMock = mockFetch({ ...pages, 'PUT /api/settings': (init) => reply(200, JSON.parse(init.body)) });
+    renderAt('/settings');
+    const user = userEvent.setup();
+    await user.click(await screen.findByLabelText('Europe'));
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    await user.click(within(nav).getByRole('link', { name: 'Timeline' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Leave without saving?' });
+    await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByLabelText('Europe')).toBeChecked();
+    await user.keyboard('{Control>}s{/Control}');
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(bodyOf(fetchMock, 'PUT', '/api/settings')).toEqual({ first_region: 'eu' });
+    // Saved: the same link leaves without asking.
+    await user.click(within(nav).getByRole('link', { name: 'Timeline' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Europe')).not.toBeInTheDocument();
+  });
+
+  it('leaves when told to, changes and all', async () => {
+    mockFetch(pages);
+    renderAt('/settings');
+    const user = userEvent.setup();
+    await user.click(await screen.findByLabelText('Japan'));
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    await user.click(within(nav).getByRole('link', { name: 'Timeline' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Leave' }));
+    expect(screen.queryByLabelText('Japan')).not.toBeInTheDocument();
   });
 
   it('has a page for each section, with tabs along the top', async () => {
@@ -94,7 +127,12 @@ describe('Settings', () => {
     renderAt('/settings');
     const user = userEvent.setup();
     const tabs = await screen.findByRole('navigation', { name: 'Settings sections' });
-    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual(['General', 'Connections', 'Game data']);
+    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'General',
+      'Connections',
+      'Game data',
+      'API',
+    ]);
     // React Router 7 makes the jump to /settings/general a moment later, so wait for its page first.
     expect(await screen.findByRole('heading', { name: 'Region shown first' })).toBeInTheDocument();
     expect(within(tabs).getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
@@ -136,28 +174,36 @@ const finished = {
 
 describe('Data card', () => {
   it('loads the facts when asked and follows the run', async () => {
-    let reads = 0;
+    // The run is idle until Load now, then runs until the test lets it
+    // finish, so the "Loading now" line can't vanish at the next 50 ms poll
+    // between finding it and checking it (that made this test fail now and
+    // then under load).
+    let phase = 'idle';
     const fetchMock = mockFetch({
       'GET /api/data/status': () => {
-        reads += 1;
-        if (reads === 1) return reply(200, { reference: idle, totals: noTotals, refresh_days: 7 });
-        if (reads === 2) {
+        if (phase === 'idle') return reply(200, { reference: idle, totals: noTotals, refresh_days: 7 });
+        if (phase === 'running') {
           const now = { ...finished, ok: null, finished_at: null, stage: 'Reading console facts', problems: [] };
           return reply(200, { reference: { running: true, last: now, last_ok: null }, totals: noTotals, refresh_days: 7 });
         }
         const totals = { consoles: 66, companies: 120, series: 900, pictures: 1 };
         return reply(200, { reference: { running: false, last: finished, last_ok: finished }, totals, refresh_days: 7 });
       },
-      'POST /api/data/reference/refresh': () => reply(202, { run: { id: 1, stage: 'Starting' } }),
+      'POST /api/data/reference/refresh': () => {
+        phase = 'running';
+        return reply(202, { run: { id: 1, stage: 'Starting' } });
+      },
     });
-    render(<DataCard pollMs={50} />);
+    render(<MemoryRouter><DataCard pollMs={50} /></MemoryRouter>);
     const user = userEvent.setup();
     expect(await screen.findByText('0 consoles · 0 companies · 0 series · 0 photos and logos')).toBeInTheDocument();
     expect(screen.getByText(/refreshes every 7 days/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Load now' }));
     expect(await screen.findByText('Loading now: Reading console facts…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load now' })).toBeDisabled();
+    phase = 'done';
     expect(await screen.findByText('66 consoles · 120 companies · 900 series · 1 photo or logo')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Refresh now' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Load now' })).toBeEnabled();
     expect(screen.queryByText(/Loading now/)).not.toBeInTheDocument();
     expect(screen.getByText('Not found on Wikidata: Toaster')).toBeInTheDocument();
     expect(screen.getByText('Notes from the last load (1)')).toBeInTheDocument();
@@ -173,7 +219,7 @@ describe('Data card', () => {
         refresh_days: 7,
       },
     });
-    render(<DataCard />);
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('The last try stopped: query.wikidata.org answered 500, 4 tries');
     expect(screen.getByText(/^Last loaded /)).toBeInTheDocument();
     expect(screen.getByText('66 consoles · 2 companies · 1 series · 3 photos and logos')).toBeInTheDocument();
@@ -185,7 +231,7 @@ describe('Data card', () => {
       'GET /api/data/status': { reference: idle, totals: noTotals, refresh_days: 7 },
       'POST /api/data/reference/refresh': () => reply(409, { detail: "It's already running." }),
     });
-    render(<DataCard />);
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Load now' }));
     expect(await screen.findByRole('alert')).toHaveTextContent("It's already running.");
@@ -195,8 +241,11 @@ describe('Data card', () => {
     mockFetch({
       'GET /api/data/status': { reference: idle, totals: noTotals, refresh_days: 7, contact_set: false },
     });
-    render(<DataCard />);
-    expect(await screen.findByText(/Add an email address or website under Settings > Connections/)).toBeInTheDocument();
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent(/Add an email address or website under Settings > Connections/);
+    expect(note.className).not.toContain('text-danger');
+    expect(within(note).getByRole('link', { name: 'Set up' })).toHaveAttribute('href', '/settings/connections');
     expect(screen.getByRole('button', { name: 'Load now' })).toBeDisabled();
   });
 
@@ -214,15 +263,15 @@ describe('Data card', () => {
       },
       'POST /api/data/games/refresh': () => reply(202, { run: { id: 7, stage: 'Starting' } }),
     });
-    render(<DataCard />);
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
     const user = userEvent.setup();
     const card = await screen.findByRole('region', { name: 'Game lists' });
     expect(within(card).getByText('0 games · 0 versions')).toBeInTheDocument();
-    await user.click(within(card).getByRole('button', { name: 'Read the lists now' }));
+    await user.click(within(card).getByRole('button', { name: 'Load now' }));
     expect(await within(card).findByText('31,787 games · 53,002 versions')).toBeInTheDocument();
-    expect(within(card).getByText(/^Last read /)).toBeInTheDocument();
-    expect(within(card).getByText('Notes from the last reading (1)')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Read them again now' })).toBeEnabled();
+    expect(within(card).getByText(/^Last loaded /)).toBeInTheDocument();
+    expect(within(card).getByText('Notes from the last load (1)')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Load now' })).toBeEnabled();
     expect(fetchMock).toHaveBeenCalledWith('/api/data/games/refresh', expect.objectContaining({ method: 'POST' }));
   });
 
@@ -235,12 +284,13 @@ describe('Data card', () => {
         refresh_days: 7,
       },
     });
-    render(<DataCard />);
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
     const card = await screen.findByRole('region', { name: 'Game lists' });
     expect(within(card).getByText(/Set THEVAULT_LISTS_DIR/)).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Read the lists now' })).toBeDisabled();
+    expect(within(card).getByRole('button', { name: 'Load now' })).toBeDisabled();
     // The facts loader isn't held up by it.
-    expect(screen.getByRole('button', { name: 'Load now' })).toBeEnabled();
+    const facts = screen.getByRole('region', { name: /Consoles, companies and series/ });
+    expect(within(facts).getByRole('button', { name: 'Load now' })).toBeEnabled();
   });
 });
 
@@ -286,14 +336,14 @@ describe('Arcadarr library card', () => {
       },
       'POST /api/data/library/refresh': () => reply(202, { run: { id: 9, stage: 'Starting' } }),
     });
-    render(<DataCard />);
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
     const user = userEvent.setup();
     const card = await screen.findByRole('region', { name: "Arcadarr's library" });
     expect(within(card).getByText('0 games on the server')).toBeInTheDocument();
-    await user.click(within(card).getByRole('button', { name: 'Read it now' }));
+    await user.click(within(card).getByRole('button', { name: 'Load now' }));
     expect(await within(card).findByText('1,412 games on the server')).toBeInTheDocument();
-    expect(within(card).getByText('Notes from the last reading (1)')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Read it again now' })).toBeEnabled();
+    expect(within(card).getByText('Notes from the last load (1)')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Load now' })).toBeEnabled();
     expect(fetchMock).toHaveBeenCalledWith('/api/data/library/refresh', expect.objectContaining({ method: 'POST' }));
   });
 
@@ -306,10 +356,10 @@ describe('Arcadarr library card', () => {
         refresh_days: 7,
       },
     });
-    render(<DataCard />);
+    render(<MemoryRouter><DataCard /></MemoryRouter>);
     const card = await screen.findByRole('region', { name: "Arcadarr's library" });
     expect(within(card).getByText(/Add Arcadarr's address and API key under Settings > Connections/)).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Read it now' })).toBeDisabled();
+    expect(within(card).getByRole('button', { name: 'Load now' })).toBeDisabled();
   });
 });
 
@@ -348,7 +398,7 @@ describe('Requests', () => {
     render(<Connections />);
     const user = userEvent.setup();
     const card = await screen.findByRole('region', { name: 'Requests' });
-    await user.click(within(card).getByRole('button', { name: 'Check the connection' }));
+    await user.click(within(card).getByRole('button', { name: 'Test Requestarr' }));
     expect(await within(card).findByRole('status')).toHaveTextContent('Requestarr 0.9.0 answered and took the key.');
   });
 
@@ -357,7 +407,7 @@ describe('Requests', () => {
     render(<Connections />);
     const card = await screen.findByRole('region', { name: 'Requests' });
     expect(within(card).getByText(/Save Requestarr's address and a service key above/)).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Check the connection' })).toBeDisabled();
+    expect(within(card).getByRole('button', { name: 'Test Requestarr' })).toBeDisabled();
   });
 });
 
@@ -379,7 +429,7 @@ describe('Connections', () => {
     // Nothing saved yet: the boxes show straight away, with no Edit button.
     expect(within(card).queryByRole('button', { name: 'Edit Arcadarr' })).toBeNull();
     const form = within(card).getByRole('form', { name: 'Arcadarr connection' });
-    const save = within(form).getByRole('button', { name: 'Check and save' });
+    const save = within(form).getByRole('button', { name: 'Save' });
     expect(save).toBeDisabled();
     await user.type(within(form).getByLabelText("Arcadarr's address"), 'http://192.168.1.10:6502');
     await user.type(within(form).getByLabelText("Arcadarr's API key"), 'pasted-key-123');
@@ -399,6 +449,47 @@ describe('Connections', () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it('asks in a dialog before removing a connection: Esc and Cancel keep it, Remove removes it', async () => {
+    const saved = { url: 'http://192.168.1.10:6502', url_from: 'page', key_set: true, key_from: 'page', ready: true };
+    const fetchMock = mockFetch({
+      'GET /api/connections': { ...empty, arcadarr: saved },
+      'DELETE /api/connections/arcadarr': () => reply(200, empty),
+    });
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
+    render(<Connections />);
+    const user = userEvent.setup();
+    const card = await screen.findByRole('region', { name: 'Arcadarr' });
+    const removeButton = within(card).getByRole('button', { name: 'Remove Arcadarr' });
+
+    await user.click(removeButton);
+    let ask = screen.getByRole('alertdialog', { name: "Remove Arcadarr's address and key?" });
+    expect(ask).toHaveAttribute('aria-modal', 'true');
+    expect(within(ask).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    // Focus stays inside: Tab from the last button goes back to the first.
+    await user.tab();
+    expect(within(ask).getByRole('button', { name: 'Remove' })).toHaveFocus();
+    await user.tab();
+    expect(within(ask).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(removeButton).toHaveFocus();
+
+    await user.click(removeButton);
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/connections/arcadarr', expect.objectContaining({ method: 'DELETE' }));
+
+    await user.click(removeButton);
+    ask = screen.getByRole('alertdialog');
+    await user.click(within(ask).getByRole('button', { name: 'Remove' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/connections/arcadarr', expect.objectContaining({ method: 'DELETE' }));
+    expect(await within(card).findByRole('status')).toHaveTextContent('Removed.');
+    // Never the browser's own pop-up.
+    expect(confirmSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('says why a key was turned down', async () => {
     mockFetch({
       'GET /api/connections': empty,
@@ -410,7 +501,7 @@ describe('Connections', () => {
     const form = await screen.findByRole('form', { name: 'Requestarr connection' });
     await user.type(within(form).getByLabelText("Requestarr's address"), 'http://192.168.1.10:7979');
     await user.type(within(form).getByLabelText("Requestarr's service key"), 'wrong-key-123');
-    await user.click(within(form).getByRole('button', { name: 'Check and save' }));
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('Nothing was saved.');
     expect(within(form).getByLabelText("Requestarr's service key")).toHaveValue('wrong-key-123');
   });
@@ -431,7 +522,7 @@ describe('Connections', () => {
     expect(within(form).getByLabelText("Arcadarr's address")).toHaveValue('http://192.168.1.10:6502');
     expect(within(form).getByLabelText("Arcadarr's address")).toHaveFocus();
     expect(within(form).getByLabelText("Arcadarr's API key")).toHaveValue('');
-    expect(within(form).getByRole('button', { name: 'Check and save' })).toBeEnabled();
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
 
     await user.click(within(form).getByRole('button', { name: 'Cancel' }));
     expect(within(card).queryByRole('form')).toBeNull();
@@ -504,5 +595,35 @@ describe('Sources and credits', () => {
     renderAt('/credits');
     expect(await screen.findByText('No photos or logos have been saved on this server yet.')).toBeInTheDocument();
     expect(screen.queryByText(/On this server:/)).not.toBeInTheDocument();
+  });
+});
+
+describe('Not found', () => {
+  it('has a page for an unknown address, with a search box and a way home', async () => {
+    mockFetch({ 'GET /api/auth/status': status(boss), 'GET /api/search?q=zelda': { query: 'zelda', groups: [] } });
+    renderAt('/no-such-page');
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to the home page' })).toHaveAttribute('href', '/');
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Search for a game, console, series or company'), 'zelda');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByRole('heading', { name: /Find a game/ })).toBeInTheDocument();
+  });
+
+  it('says which thing is missing when the server answers 404', async () => {
+    mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/consoles/nes/games/nope': () => reply(404, { detail: 'No such game.' }),
+      'GET /api/consoles/nope': () => reply(404, { detail: 'No such console.' }),
+      'GET /api/years/abc': () => reply(422, { detail: [{ msg: 'not a number' }] }),
+    });
+    const { unmount } = renderAt('/consoles/nes/games/nope');
+    expect(await screen.findByRole('heading', { name: 'Game not found' })).toBeInTheDocument();
+    unmount();
+    const again = renderAt('/consoles/nope');
+    expect(await screen.findByRole('heading', { name: 'Console not found' })).toBeInTheDocument();
+    again.unmount();
+    renderAt('/years/abc');
+    expect(await screen.findByRole('heading', { name: 'Year not found' })).toBeInTheDocument();
   });
 });

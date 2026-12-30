@@ -1,24 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router';
+import { N, browserLanguage, currentLanguage, setLanguage, t, tp, useLanguage } from './i18n.js';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { api } from './api.js';
+import AccountMenu, { Shortcuts } from './AccountMenu.jsx';
+import { isTyping } from './keyboard.js';
 import Logo from './Logo.jsx';
-import { applyTheme, savedTheme, storeTheme } from './theme.js';
+import { applyTheme, resolveTheme, savedChoice, storeChoice, watchSystemTheme } from './theme.js';
 import {
   AccountIcon,
   ChevronIcon,
   CloseIcon,
   ConsolesIcon,
   HomeIcon,
-  LogsIcon,
   MenuIcon,
-  MoonIcon,
   MyGamesIcon,
-  ProfilesIcon,
+  UsersIcon,
   SearchIcon,
   SettingsIcon,
-  SignOutIcon,
   InfoIcon,
-  SunIcon,
+  SystemIcon,
   TimelineIcon,
 } from './icons.jsx';
 import { savedSidebar, storeSidebar } from './sidebar.js';
@@ -29,6 +29,10 @@ import Home from './pages/Home.jsx';
 import More from './pages/More.jsx';
 import Users from './pages/Users.jsx';
 import Logs from './pages/Logs.jsx';
+import Events from './pages/Events.jsx';
+import System from './pages/System.jsx';
+import Tasks from './pages/Tasks.jsx';
+import Updates from './pages/Updates.jsx';
 import Settings, { GeneralSettings } from './pages/Settings.jsx';
 import Connections from './pages/Connections.jsx';
 import DataCard from './pages/DataCard.jsx';
@@ -38,11 +42,20 @@ import ConsolePage from './pages/ConsolePage.jsx';
 import GamePage from './pages/GamePage.jsx';
 import Search from './pages/Search.jsx';
 import MyGames from './pages/MyGames.jsx';
+import Import from './pages/Import.jsx';
 import Account from './pages/Account.jsx';
 import SeriesPage from './pages/SeriesPage.jsx';
 import Year from './pages/Year.jsx';
 import Company from './pages/Company.jsx';
 import Credits from './pages/Credits.jsx';
+import Privacy from './pages/Privacy.jsx';
+import NotFound from './pages/NotFound.jsx';
+import Backups from './pages/Backups.jsx';
+import Status from './pages/Status.jsx';
+import ApiKeys from './pages/ApiKeys.jsx';
+import UpdateBanner from './UpdateBanner.jsx';
+import { ConnectionBanner, ErrorCard, Loading, NotAllowed, ToastProvider } from './states.jsx';
+import { UserContext } from './user.js';
 
 function Wordmark() {
   return (
@@ -69,23 +82,50 @@ function Shell({ title, children }) {
   );
 }
 
-// Every page in the menu, with the icon the narrow sidebar shows.
-function menuLinks(user) {
-  return [
-    { to: '/', label: 'Home', end: true, Icon: HomeIcon },
-    { to: '/timeline', label: 'Timeline', Icon: TimelineIcon },
-    { to: '/consoles', label: 'Consoles', Icon: ConsolesIcon },
-    { to: '/search', label: 'Search', Icon: SearchIcon },
-    { to: '/mine', label: 'My games', Icon: MyGamesIcon },
-    ...(user.is_admin
-      ? [
-          { to: '/users', label: 'Profiles', Icon: ProfilesIcon },
-          { to: '/settings', label: 'Settings', Icon: SettingsIcon },
-          { to: '/logs', label: 'Logs', Icon: LogsIcon },
-        ]
-      : []),
-    { to: '/account', label: 'My account', Icon: AccountIcon },
+// Every page in the menu, with the icon the narrow sidebar shows: each
+// person's own pages first, then an Admin section only admins see
+// (DESIGN-RULES.md, C1). ``badge`` is the count on System.
+function menuLinks(user, badge = 0) {
+  const main = [
+    { to: '/', label: t('Home'), end: true, Icon: HomeIcon },
+    { to: '/timeline', label: t('Timeline'), Icon: TimelineIcon },
+    { to: '/consoles', label: t('Consoles'), Icon: ConsolesIcon },
+    { to: '/search', label: t('Search'), Icon: SearchIcon },
+    { to: '/mine', label: t('My games'), Icon: MyGamesIcon },
+    { to: '/account', label: t('My account'), Icon: AccountIcon },
   ];
+  const admin = user.is_admin
+    ? [
+        { to: '/users', label: t('Users'), Icon: UsersIcon },
+        { to: '/settings', label: t('Settings'), Icon: SettingsIcon },
+        { to: '/system', label: t('System'), Icon: SystemIcon, badge },
+      ]
+    : [];
+  return { main, admin };
+}
+
+// For admins: how many System things need a look (checks with a problem,
+// plus a new version), asked when the app opens, every few minutes, and
+// whenever a System page opens.
+const BADGE_EVERY = 5 * 60 * 1000;
+function useSystemBadge(isAdmin, pathname) {
+  const [count, setCount] = useState(0);
+  const onSystem = pathname.startsWith('/system');
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let live = true;
+    const ask = () =>
+      api('/system/badge')
+        .then((b) => live && setCount(b.count))
+        .catch(() => {});
+    ask();
+    const timer = setInterval(ask, BADGE_EVERY);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [isAdmin, onSystem]);
+  return isAdmin ? count : 0;
 }
 
 // One row of the menu: 44 px tall at least, so it's easy to tap.
@@ -98,64 +138,120 @@ function Label({ narrow, children }) {
   return <span className={narrow ? 'sr-only' : 'truncate'}>{children}</span>;
 }
 
-function MenuItems({ links, narrow = false, onPick }) {
+function Badge({ count, narrow }) {
+  if (!count) return null;
+  const words = tp(count, '{n} thing needs a look', '{n} things need a look');
+  if (narrow) {
+    return (
+      <span className="absolute right-3 top-2 h-2.5 w-2.5 rounded-full bg-copper" aria-hidden="true" title={words} />
+    );
+  }
+  return (
+    <span className="ml-auto rounded-full bg-copper px-2 text-xs font-semibold leading-5 text-oncopper" aria-hidden="true">
+      {count}
+    </span>
+  );
+}
+
+function MenuList({ links, narrow, onPick }) {
   return (
     <ul className="space-y-1">
-      {links.map(({ to, label, end, Icon }) => (
-        <li key={to}>
-          <NavLink
-            to={to}
-            end={end}
-            onClick={onPick}
-            title={narrow ? label : undefined}
-            className={({ isActive }) => itemClass(narrow, isActive)}
-          >
-            <Icon />
-            <Label narrow={narrow}>{label}</Label>
-          </NavLink>
-        </li>
-      ))}
+      {links.map(({ to, label, end, Icon, badge }) => {
+        const spoken = badge ? tp(badge, '{label}, {n} thing needs a look', '{label}, {n} things need a look', { label }) : undefined;
+        return (
+          <li key={to}>
+            <NavLink
+              to={to}
+              end={end}
+              onClick={onPick}
+              title={narrow ? spoken || label : undefined}
+              aria-label={spoken}
+              className={({ isActive }) => `${itemClass(narrow, isActive)} relative`}
+            >
+              <Icon />
+              <Label narrow={narrow}>{label}</Label>
+              <Badge count={badge} narrow={narrow} />
+            </NavLink>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-function ThemeButton({ theme, onChange, narrow = false }) {
-  const next = theme === 'dark' ? 'light' : 'dark';
-  const label = next === 'light' ? 'Light theme' : 'Dark theme';
+function MenuItems({ links, narrow = false, onPick }) {
   return (
-    <button
-      type="button"
-      className={itemClass(narrow)}
-      onClick={() => onChange(next)}
-      aria-label={next === 'light' ? 'Switch to the light theme' : 'Switch to the dark theme'}
-      title={narrow ? label : undefined}
-    >
-      {next === 'light' ? <SunIcon /> : <MoonIcon />}
-      <Label narrow={narrow}>{label}</Label>
-    </button>
+    <>
+      <MenuList links={links.main} narrow={narrow} onPick={onPick} />
+      {links.admin.length > 0 && (
+        <div role="group" aria-labelledby={narrow ? undefined : 'menu-admin'} aria-label={narrow ? t('Admin') : undefined} className="mt-4">
+          {narrow ? (
+            <hr className="mx-2 mb-3 border-line" />
+          ) : (
+            <p id="menu-admin" className="mb-1 px-3 text-xs font-medium uppercase tracking-wider text-muted">
+              {t('Admin')}
+            </p>
+          )}
+          <MenuList links={links.admin} narrow={narrow} onPick={onPick} />
+        </div>
+      )}
+    </>
   );
 }
 
-// Who's signed in, the theme and signing out: the foot of the menu.
-function MenuFoot({ user, theme, onTheme, onSignOut, narrow = false }) {
-  const name = user.display_name || user.username;
+// The foot of the menu: where the facts come from. Who's signed in, the
+// theme, the language and signing out are in the account menu at the top
+// right (DESIGN-RULES.md, B1.4).
+function MenuFoot({ narrow = false }) {
   return (
     <div className="space-y-1 border-t border-line p-2">
-      <p className={narrow ? 'sr-only' : 'truncate px-3 py-1 text-sm text-muted'}>Signed in as {name}</p>
-      <ThemeButton theme={theme} onChange={onTheme} narrow={narrow} />
       <NavLink
         to="/credits"
         className={({ isActive }) => itemClass(narrow, isActive)}
-        title={narrow ? 'Sources and credits' : undefined}
+        title={narrow ? t('Sources and credits') : undefined}
       >
         <InfoIcon />
-        <Label narrow={narrow}>Sources and credits</Label>
+        <Label narrow={narrow}>{t('Sources and credits')}</Label>
       </NavLink>
-      <button type="button" className={itemClass(narrow)} onClick={onSignOut} title={narrow ? 'Sign out' : undefined}>
-        <SignOutIcon />
-        <Label narrow={narrow}>Sign out</Label>
-      </button>
     </div>
+  );
+}
+
+// The bar along the top. Phones: the menu button and the name. Wide screens:
+// a search box. Both: the account menu at the right (DESIGN-RULES.md, B1.4).
+function TopBar({ searchBox, menu, phoneMenu }) {
+  const navigate = useNavigate();
+  // The front page and the search page have their own big search box.
+  const { pathname } = useLocation();
+  const ownBox = pathname === '/' || pathname === '/search';
+  const submit = (e) => {
+    e.preventDefault();
+    const q = String(new FormData(e.currentTarget).get('q') || '').trim();
+    navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
+  };
+  return (
+    <header className="sticky top-0 z-30 flex items-center gap-1 border-b border-line bg-panel px-2 py-1 md:gap-3 md:px-4">
+      <div className="flex items-center gap-1 md:hidden">
+        {phoneMenu}
+        <Link to="/" aria-label={t('The Vault, home')} className="flex min-h-[44px] items-center">
+          <Wordmark />
+        </Link>
+      </div>
+      {!ownBox && (
+        <form role="search" onSubmit={submit} className="hidden max-w-md flex-1 items-center md:flex">
+          <input
+            ref={searchBox}
+            name="q"
+            type="search"
+            className="field"
+            placeholder={t('Search games, consoles, series and companies')}
+            aria-label={t('Search The Vault')}
+            title={t('Search (press /)')}
+          />
+        </form>
+      )}
+      <div className="ml-auto">{menu}</div>
+    </header>
   );
 }
 
@@ -168,7 +264,7 @@ function Sidebar({ links, narrow, onToggle, foot }) {
       }`}
     >
       <div className={`flex items-center gap-2 p-3 ${narrow ? 'flex-col' : ''}`}>
-        <Link to="/" aria-label="The Vault, home" className="flex min-h-[44px] items-center text-copper">
+        <Link to="/" aria-label={t('The Vault, home')} className="flex min-h-[44px] items-center text-copper">
           {narrow ? <Logo /> : <Wordmark />}
         </Link>
         <button
@@ -176,16 +272,16 @@ function Sidebar({ links, narrow, onToggle, foot }) {
           className={`flex h-11 w-11 items-center justify-center rounded-md text-muted hover:bg-raised hover:text-ink ${
             narrow ? '' : 'ml-auto'
           }`}
-          aria-label={narrow ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={narrow ? t('Expand sidebar') : t('Collapse sidebar')}
           aria-expanded={!narrow}
           aria-controls="vault-sidebar"
-          title={narrow ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={narrow ? t('Expand sidebar') : t('Collapse sidebar')}
           onClick={onToggle}
         >
           <ChevronIcon direction={narrow ? 'right' : 'left'} />
         </button>
       </div>
-      <nav id="vault-sidebar" aria-label="Main" className="flex-1 overflow-y-auto px-2 pb-2">
+      <nav id="vault-sidebar" aria-label={t('Main')} className="flex-1 overflow-y-auto px-2 pb-2">
         <MenuItems links={links} narrow={narrow} />
       </nav>
       {foot(narrow)}
@@ -245,7 +341,7 @@ function Drawer({ open, onClose, returnFocusTo, children }) {
         id="vault-menu"
         role="dialog"
         aria-modal="true"
-        aria-label="Menu"
+        aria-label={t('Menu')}
         className="drawer-panel absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col overflow-y-auto border-r border-line bg-panel pb-[env(safe-area-inset-bottom)]"
       >
         {children}
@@ -254,21 +350,24 @@ function Drawer({ open, onClose, returnFocusTo, children }) {
   );
 }
 
-export default function App() {
+function VaultApp() {
   const [state, setState] = useState(null);
   const [error, setError] = useState(null);
-  const [theme, setTheme] = useState(savedTheme);
+  // System (the default), Light or Dark, and the theme that shows.
+  const [themeChoice, setThemeChoice] = useState(savedChoice);
+  const [theme, setTheme] = useState(() => resolveTheme(savedChoice()));
   const [narrow, setNarrow] = useState(savedSidebar);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef(null);
   const location = useLocation();
+  const badge = useSystemBadge(Boolean(state && state.user && state.user.is_admin), location.pathname);
 
   const refresh = useCallback(async () => {
     try {
       setState(await api('/auth/status'));
       setError(null);
     } catch (e) {
-      setError(e.message);
+      setError(e);
     }
   }, []);
 
@@ -276,9 +375,23 @@ export default function App() {
     refresh();
   }, [refresh]);
 
+  // The pages follow the signed-in person's language (My account), else
+  // the browser's; the words draw again when it changes.
+  useLanguage();
+  const wanted = state?.user ? state.user.language || browserLanguage() : null;
+  useEffect(() => {
+    if (wanted && wanted !== currentLanguage()) setLanguage(wanted, { remember: true });
+  }, [wanted]);
+
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  // System follows the device while the page is open.
+  useEffect(
+    () => (themeChoice === 'system' ? watchSystemTheme(() => setTheme(resolveTheme('system'))) : undefined),
+    [themeChoice],
+  );
 
   // A new page closes the phone menu.
   useEffect(() => {
@@ -296,9 +409,9 @@ export default function App() {
 
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
-  const changeTheme = (next) => {
-    storeTheme(next);
-    setTheme(next);
+  const chooseTheme = (choice) => {
+    setThemeChoice(choice);
+    setTheme(storeChoice(choice));
   };
 
   const toggleSidebar = () => {
@@ -312,19 +425,50 @@ export default function App() {
     refresh();
   };
 
+  // ? opens the list of shortcuts and / goes to the search box, except
+  // while typing in a box or with Ctrl, Alt or Cmd held.
+  const [shortcuts, setShortcuts] = useState(false);
+  const searchBox = useRef(null);
+  const signedIn = Boolean(state?.user);
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcuts(true);
+      } else if (e.key === '/') {
+        // The bar's box, or the page's own on the front and search pages.
+        const box = searchBox.current || document.querySelector('main input[type="search"]');
+        if (box) {
+          e.preventDefault();
+          box.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [signedIn]);
+  const closeShortcuts = useCallback(() => setShortcuts(false), []);
+
   if (error && !state) {
     return (
-      <Shell title="Can't reach The Vault">
-        <p className="text-sm text-muted">{error}</p>
-        <button className="btn mt-4" onClick={refresh}>Try again</button>
+      <Shell title={t("Can't reach The Vault")}>
+        <ErrorCard message={error.message} details={error.details} onRetry={refresh} className="border-0 p-0" />
       </Shell>
     );
   }
-  if (!state) return <p className="p-8 text-muted">Loading…</p>;
+  if (!state) {
+    return (
+      <div className="mx-auto max-w-5xl p-8">
+        <Loading />
+      </div>
+    );
+  }
 
   if (state.setup_needed) {
     return (
-      <Shell title="Make your admin profile">
+      <Shell title={t('Make your admin account')}>
         <Setup onDone={refresh} />
       </Shell>
     );
@@ -332,49 +476,59 @@ export default function App() {
   const user = state.user;
   if (!user) {
     return (
-      <Shell title="Sign in">
+      <Shell title={t('Sign in')}>
         <Login onDone={refresh} />
       </Shell>
     );
   }
   if (user.must_change_password) {
     return (
-      <Shell title="Choose your own password">
+      <Shell title={t('Choose your own password')}>
         <p className="mb-4 text-sm text-muted">
-          Your password was set by an admin. Pick one only you know.
+          {t('Your password was set by an admin. Pick one only you know.')}
         </p>
         <ChangePassword onDone={refresh} />
       </Shell>
     );
   }
 
-  const links = menuLinks(user);
-  const foot = (isNarrow) => (
-    <MenuFoot user={user} theme={theme} onTheme={changeTheme} onSignOut={signOut} narrow={isNarrow} />
+  const links = menuLinks(user, badge);
+  const foot = (isNarrow) => <MenuFoot narrow={isNarrow} />;
+  const accountMenu = (
+    <AccountMenu
+      user={user}
+      themeChoice={themeChoice}
+      onTheme={chooseTheme}
+      onSignOut={signOut}
+      onLanguage={refresh}
+      onShortcuts={() => setShortcuts(true)}
+    />
   );
 
   return (
+    <UserContext.Provider value={user}>
     <div className="min-h-screen md:flex">
       <Sidebar links={links} narrow={narrow} onToggle={toggleSidebar} foot={foot} />
 
       <div className="min-w-0 flex-1">
-        {/* Phones: the name and the menu button along the top. */}
-        <header className="sticky top-0 z-30 flex items-center gap-1 border-b border-line bg-panel px-2 py-1 md:hidden">
-          <button
-            ref={menuButton}
-            type="button"
-            className="flex h-11 w-11 items-center justify-center rounded-md text-ink hover:bg-raised"
-            aria-label="Open menu"
-            aria-expanded={menuOpen}
-            aria-controls="vault-menu"
-            onClick={() => setMenuOpen(true)}
-          >
-            <MenuIcon />
-          </button>
-          <Link to="/" aria-label="The Vault, home" className="flex min-h-[44px] items-center">
-            <Wordmark />
-          </Link>
-        </header>
+        <ConnectionBanner />
+        <TopBar
+          searchBox={searchBox}
+          menu={accountMenu}
+          phoneMenu={
+            <button
+              ref={menuButton}
+              type="button"
+              className="flex h-11 w-11 items-center justify-center rounded-md text-ink hover:bg-raised"
+              aria-label={t('Open menu')}
+              aria-expanded={menuOpen}
+              aria-controls="vault-menu"
+              onClick={() => setMenuOpen(true)}
+            >
+              <MenuIcon />
+            </button>
+          }
+        />
 
         <Drawer open={menuOpen} onClose={closeMenu} returnFocusTo={menuButton}>
           <div className="flex items-center gap-2 border-b border-line p-2 pl-3">
@@ -382,22 +536,23 @@ export default function App() {
             <button
               type="button"
               className="ml-auto flex h-11 w-11 items-center justify-center rounded-md text-muted hover:bg-raised hover:text-ink"
-              aria-label="Close menu"
+              aria-label={t('Close menu')}
               onClick={closeMenu}
             >
               <CloseIcon />
             </button>
           </div>
-          <nav aria-label="Pages" className="flex-1 p-2">
+          <nav aria-label={t('Pages')} className="flex-1 p-2">
             <MenuItems links={links} onPick={closeMenu} />
           </nav>
           {foot(false)}
         </Drawer>
 
         <main className="mx-auto max-w-5xl px-4 pb-16 pt-6">
+          {user.is_admin && <UpdateBanner />}
           <Routes>
             <Route path="/" element={<Home user={user} />} />
-            <Route path="/more" element={<More user={user} onSignOut={signOut} />} />
+            <Route path="/more" element={<More user={user} />} />
             <Route path="/timeline" element={<Timeline />} />
             <Route path="/consoles" element={<Consoles />} />
             <Route path="/consoles/:slug" element={<ConsolePage />} />
@@ -406,23 +561,61 @@ export default function App() {
             <Route path="/series/:slug" element={<SeriesPage />} />
             <Route path="/years/:year" element={<Year />} />
             <Route path="/companies/:slug" element={<Company />} />
-            <Route path="/account" element={<Account user={user} onDone={refresh} />} />
+            <Route
+              path="/account"
+              element={<Account user={user} onDone={refresh} themeChoice={themeChoice} onThemeChoice={chooseTheme} />}
+            />
             <Route path="/mine" element={<MyGames />} />
+            <Route path="/import" element={<Import />} />
             <Route path="/credits" element={<Credits />} />
+            <Route path="/privacy" element={<Privacy />} />
             {user.is_admin && <Route path="/users" element={<Users me={user} />} />}
             {user.is_admin && (
               <Route path="/settings" element={<Settings />}>
                 <Route index element={<Navigate to="general" replace />} />
-                <Route path="general" element={<GeneralSettings />} />
+                <Route
+                  path="general"
+                  element={<GeneralSettings themeChoice={themeChoice} onThemeChoice={chooseTheme} />}
+                />
                 <Route path="connections" element={<Connections />} />
                 <Route path="data" element={<DataCard />} />
+                <Route path="api" element={<ApiKeys />} />
               </Route>
             )}
-            {user.is_admin && <Route path="/logs" element={<Logs />} />}
-            <Route path="*" element={<Navigate to="/" replace />} />
+            {user.is_admin && (
+              <Route path="/system" element={<System />}>
+                <Route index element={<Navigate to="status" replace />} />
+                <Route path="status" element={<Status />} />
+                <Route path="tasks" element={<Tasks />} />
+                <Route path="backup" element={<Backups />} />
+                <Route path="updates" element={<Updates />} />
+                <Route path="events" element={<Events />} />
+                <Route path="logs" element={<Logs />} />
+              </Route>
+            )}
+            {/* Where these pages used to be. */}
+            {user.is_admin && <Route path="/settings/backups" element={<Navigate to="/system/backup" replace />} />}
+            {user.is_admin && <Route path="/settings/status" element={<Navigate to="/system/status" replace />} />}
+            {user.is_admin && <Route path="/logs" element={<Navigate to="/system/logs" replace />} />}
+            {/* Admin pages a member opens say so, rather than "not found". */}
+            {!user.is_admin && <Route path="/users" element={<NotAllowed what={t('Users')} />} />}
+            {!user.is_admin && <Route path="/settings/*" element={<NotAllowed what={t('Settings')} />} />}
+            {!user.is_admin && <Route path="/system/*" element={<NotAllowed what={t('System')} />} />}
+            {!user.is_admin && <Route path="/logs" element={<NotAllowed what={t('Logs')} />} />}
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </main>
       </div>
+      {shortcuts && <Shortcuts onClose={closeShortcuts} />}
     </div>
+    </UserContext.Provider>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <VaultApp />
+    </ToastProvider>
   );
 }

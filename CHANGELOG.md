@@ -3,11 +3,165 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
-## Unreleased
+## 0.10.0-beta.1 (2026-12-29): second public beta
+
+- A server running a beta is told when its full release, or a newer one, is out.
+- The log no longer shows the first letters of an API key when one is made or taken back.
+- Image tags: a beta is published as its version and `:beta`; a full release as its version,
+  `:X.Y`, `:X`, `:latest` and `:beta`. Image tags no longer have a "v" (`1.0.0`, not `v1.0.0`).
+  An older fix never moves a tag a newer release holds. Every tag points at the signed image.
+- Bring my games (My account > Bring my games from a file): reads a CSV file, The Vault's own or
+  a list from another app with a name and a platform per game (Playnite's export works as it
+  comes), and shows what each row matched, the rows that fit several games for you to choose,
+  and what won't come across, with why. Nothing is added until you confirm, only to your own
+  list, and a backup is made first (kept: the last 3). Running it twice makes no doubles; what
+  you set here wins over the file, except that "own" replaces "want". Wants from a file aren't
+  sent to Requestarr. The list of what didn't come across can be saved as CSV. Playnite's
+  "Played" and "On Hold" and RomM's "incomplete" have no play status here, so those games come
+  as owned with none, and the preview says so.
+- Export my list (CSV) on My account: your owned and wanted games and play status in the same
+  CSV the import reads. Names that start like a spreadsheet formula are written so they won't
+  run.
+- docs/openapi.json: the API description, kept in step with the code by a test.
+- Backup kinds (Daily, Made by hand…) now come in the chosen language.
+- The account menu: a person icon at the top right of every page, as in Radarr, holds My
+  account, the theme, the language, Keyboard shortcuts (also opens with ?), Restart for admins,
+  and Sign out. Sign out and the theme button are no longer in the sidebar. Restart asks first,
+  shows "Restarting…" and reloads the page by itself when The Vault is back; it says so instead
+  when a data reading is running, and it's written to Events. Wide screens get a search box
+  along the top, and / jumps to it.
+- System > Events lists what was changed and who did it: users added, changed or removed,
+  settings, connections, API keys, backups, data readings and more, newest first, with a
+  filter. Events are kept 90 days; when someone is removed, or deletes their own profile,
+  their name comes out of every event. (Database step 5.)
+- Each person can pick the language The Vault's pages come in on My account: English,
+  Spanish, French, German or Portuguese (Brazil), or follow the browser. It's saved on the
+  account. Every page, and what the server says back (errors, check results), comes in the
+  chosen language, with dates and numbers written its way. The four translations are made by
+  machine, and TRANSLATING.md says how to help fix them. Names of games, consoles and
+  companies stay as they are.
+- The admin page Profiles is now called Users, as in our other apps. First-run setup says
+  "admin account". Server messages and the backup counts use the same words.
+
+- Releases: each image now carries a build record (SLSA provenance: the commit and workflow
+  that built it) and a parts list (SBOM: every package inside it), and the GitHub release has
+  both as files. Each image is also signed: `gh attestation verify
+  oci://ghcr.io/mrjustinstudio/vault:<version> --owner mrjustinstudio` checks it was built
+  from this repository's code by its release workflow.
+
+- Copy diagnostics: System > Status has a button that copies a short report for a problem
+  report (version, sizes, counts, checks, readings, recent warnings) and shows what it copied.
+  It leaves out names, addresses, keys and file paths.
+
+- Your data: My account has Export my data (a file with your own profile, marks, play status
+  and key names, nothing about anyone else and no secrets) and Delete my profile (asks for your
+  password and says what goes and what stays; the only admin can't delete themself). A new
+  Your data page says what the server keeps and which outside services it asks.
+
+- Console game lists and My games can show covers in a grid (Posters) as well as rows (List).
+  Each cover has the game's name under it and one tag on its corner. Each device keeps its
+  choice.
+
+- Request tags (Asked, Approved, Downloading and so on) show on every game list: console lists,
+  search results and series pages, not only My games. Search results and series pages also show
+  Owned, Wanted and play status.
+- My games shows how many games are on Owned and Wanted, as it already did for the play lists.
+
+- Every page has one title in the same style, including Profiles, My account and the phone's
+  More page.
+- The theme button at the foot of the menu shows the theme in use and steps through System,
+  Light and Dark (it only switched between light and dark).
+
+- Dates and times read the same on every page: "Dec 29, 2026, 1:04 PM", or "2 hours ago" /
+  "in 3 hours" when under a day away, with the exact time on hover. Logs show the seconds too.
+
+- One way to save settings: **Save changes** sits at the top of Settings > General and in the
+  Daily backups box, reads **No changes** until something changes, and Ctrl+S (Cmd+S) saves.
+  Leaving the page with changes not saved asks first; closing or reloading the tab gets the
+  browser's warning.
+- Same words for the same thing: every Game data source has one **Load now** button (it said
+  seven different things), saving a connection says **Save** (was "Check and save"), and the
+  Requestarr check says **Test**.
+
+- The menu has the person's own pages first, then an **Admin** section only admins see:
+  Profiles, Settings and the new **System**. A number on System counts the checks that need a
+  look, plus one when a new version is out.
+- **System** has the same five pages as our other apps: **Status** (checks, each problem with a
+  button to the page or guide that fixes it, About and More info), **Tasks** (every scheduled job
+  with how often, last and next run, and **Run now**), **Backup**, **Updates** and **Logs**.
+  Settings keeps General, Connections, Game data and API. The old addresses still work.
+- **System > Updates** lists every version with its change notes from GitHub, marks **You're on
+  this one**, and says how to install a newer one. The banner's **What's new** opens it, and
+  **Hide** hides the banner until the next version.
+- Logs read as a table (time, level, area, message), with the log files to download below.
+
+- Removing or deleting something asks in a dialog, never the browser's own pop-up: a title that
+  names the action, one sentence of what happens, Cancel and a red button named for it (Remove,
+  Delete backup, Revoke key, Remove profile, Delete pictures). Esc, Cancel or a click outside
+  keeps it; focus starts on Cancel and stays in the dialog.
+
+- Every page has the same states as our other apps: pulsing placeholders shaped like the page
+  while it loads ("Still working…" after 5 seconds), an error card with **Try again** and
+  **Show details**, and empty lists that say what goes there with the button that fills them
+  (My games: **Browse consoles**).
+- Something that isn't set up yet is a grey note, not red, with a **Set up** button for admins
+  (Game data and the consoles and timeline pages).
+- A banner says when The Vault's server can't be reached; pages keep what they showed, and read
+  again by themselves when it's back.
+- Someone who isn't an admin and opens an admin page sees "Only admins can open …" with a way
+  home, instead of "Page not found".
+- "Saved." shows as a short note in the corner that goes away by itself.
+- Clearer wording: "The newest backup is more than a day old." (was "1 days old"), and a failed
+  connection check reads "…couldn't be reached (tried 4 times). Nothing was saved."
+
+- Icons come from Lucide, the set all our apps share: the menu, the theme switch and the arrows
+  on console and year pages. Settings has a cog, so it no longer looks like the sun. Only the
+  icons used are bundled.
+- Safe updates: before The Vault upgrades its database it always makes a backup, named for the
+  version that last ran it (`vault-<when>-before-upgrade-from-0.9.1.zip`; a 0.9.0 database, which
+  didn't record its version, gets `…-before-upgrade.zip`). If that backup can't be made, nothing
+  is changed. Each start now records its version in the database for the next upgrade.
+- When The Vault can't open its database (one a newer version made, a backup before an upgrade
+  that failed, or an upgrade step that failed), it no longer stops: every page shows a plain
+  explanation with numbered steps to fix it, the API answers 503, and the database is left as it
+  was.
 
 - A version tag now makes the GitHub release too, with that version's notes from this file. A tag
   with a hyphen (`v1.0.0-rc1`) is a pre-release and doesn't move the `:latest` image; any other
   tag is a full release, marked Latest.
+- Light or dark: The Vault follows the device's setting by default, and each device can pick
+  System, Light or Dark under Appearance on My account (and on Settings > General). The light
+  colors are a little deeper so every text color keeps WCAG AA contrast, text boxes have clearer
+  edges in both themes, and tick boxes and radio buttons are copper.
+- The tab icon has a light and a dark version that follow the browser's own setting. The
+  installed app and the iPhone home screen keep the dark icon.
+- A real "not found" page, with a search box and a link home, for an address no page has and for
+  a console, game, series, company or year the catalog doesn't hold. The server answers such
+  addresses with status 404 (a missing console or game is looked up only for someone signed in).
+- Backups on Settings > Backups: a daily backup (keep the last 7, or another number), Back up now,
+  download, delete, and restore from a listed backup or an uploaded file. A restore always backs
+  up how things are first, then reads the game lists and IGDB again. Backups contain keys and
+  password hashes, so keep them private.
+- New version notice: once a day The Vault asks GitHub for the latest full release and tells
+  admins when a newer one is out. It can be turned off on Settings > Status.
+- Settings > Status: the version, database, picture and backup sizes, the last backup, the last
+  and next reading of each kind of data, and checks that fail for real. `/api/system/health` now
+  answers only whether all is well and the version, with status 503 when it isn't.
+- API keys on Settings > API, sent as the `X-Api-Key` header and shown once. The API description
+  names both ways to sign in.
+- Safe upgrades: the database has a schema version and numbered migrations; a test upgrades a
+  database made by 0.9.0.
+- Play status for each profile: playing, finished, backlog or dropped, with the days started and
+  finished, apart from own and want. Console lists filter by it, and My games has a list for each.
+- Game pages link developers and publishers to their company pages and series to their series
+  pages where The Vault has one, and list the same game on other consoles ("Also on").
+- Related games on game pages, from IGDB: editions, the main game or its DLC and expansions,
+  remakes, remasters, ports, bundles and similar games, for games The Vault has. The first IGDB
+  reading after the update fills them in, and starts within the hour.
+- A URL base: `THEVAULT_URL_BASE=/vault` serves The Vault under a sub-path behind a reverse
+  proxy, with pages, pictures, downloads, redirects, the API and the sign-in cookie all under
+  it. The proxy may pass the sub-path on or strip it. Empty, the default, keeps the site's root.
+  Settings > Status shows it when set.
 
 ## 0.9.0 (2026-12-27): first public beta
 

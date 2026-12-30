@@ -8,6 +8,7 @@ import re
 from fastapi import HTTPException
 
 from ..models import User
+from ..words import tr
 
 _USERNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{1,31}$")
 
@@ -17,7 +18,7 @@ def clean_username(raw: str) -> str:
     if not _USERNAME.match(name):
         raise HTTPException(
             status_code=422,
-            detail="User names are 2 to 32 letters, numbers, spaces, dots, dashes or underscores.",
+            detail=tr("User names are 2 to 32 letters, numbers, spaces, dots, dashes or underscores."),
         )
     return name
 
@@ -37,6 +38,7 @@ def user_out(u: User) -> dict:
         "server_games_mine": u.counts_server_games,
         "requestarr_name": u.requestarr_name,
         "must_change_password": u.must_change_password,
+        "language": u.language,
         "created_at": u.created_at.isoformat() if u.created_at else None,
         "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
     }

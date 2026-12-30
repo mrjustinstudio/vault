@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { Loading } from '../states.jsx';
+import { useConfirm } from '../useConfirm.jsx';
+import { t } from '../i18n.js';
 
-function NewProfile({ onMade }) {
+function NewUser({ onMade }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [admin, setAdmin] = useState(false);
@@ -30,21 +33,21 @@ function NewProfile({ onMade }) {
 
   return (
     <form onSubmit={submit} className="card space-y-3">
-      <h3 className="font-medium">New profile</h3>
+      <h3 className="font-medium">{t('New user')}</h3>
       <p className="text-sm text-muted">
-        Everyone gets their own profile, so what they mark as owned or wanted stays theirs.
+        {t('Everyone gets their own user, so what they mark as owned or wanted stays theirs.')}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <input className="field" placeholder="User name" aria-label="New user name" value={username}
+        <input className="field" placeholder={t('User name')} aria-label={t('New user name')} value={username}
           onChange={(e) => setUsername(e.target.value)} />
-        <input className="field" placeholder="First password (they change it)" aria-label="First password"
+        <input className="field" placeholder={t('First password (they change it)')} aria-label={t('First password')}
           value={password} onChange={(e) => setPassword(e.target.value)} />
       </div>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} /> Admin
+        <input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} /> {t('Admin')}
       </label>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      <button className="btn" disabled={busy || !username || !password}>Make profile</button>
+      <button className="btn" disabled={busy || !username || !password}>{t('Add user')}</button>
     </form>
   );
 }
@@ -57,7 +60,7 @@ function RequestarrName({ u, onSave }) {
   if (!open) {
     return (
       <button type="button" className="btn-quiet" onClick={() => setOpen(true)}>
-        {u.requestarr_name ? 'Change Requestarr link' : 'Link to Requestarr'}
+        {u.requestarr_name ? t('Change Requestarr link') : t('Link to Requestarr')}
       </button>
     );
   }
@@ -70,11 +73,11 @@ function RequestarrName({ u, onSave }) {
       }}
     >
       <label className="min-w-[12rem] flex-1">
-        <span className="sr-only">{u.username}&apos;s user name in Requestarr</span>
-        <input className="field" placeholder="Not linked" value={name} onChange={(e) => setName(e.target.value)} />
+        <span className="sr-only">{t("{name}'s user name in Requestarr", { name: u.username })}</span>
+        <input className="field" placeholder={t('Not linked')} value={name} onChange={(e) => setName(e.target.value)} />
       </label>
       <button type="submit" className="btn">
-        Save
+        {t('Save')}
       </button>
     </form>
   );
@@ -82,6 +85,7 @@ function RequestarrName({ u, onSave }) {
 
 function Row({ u, me, onChange, onError }) {
   const [resetting, setResetting] = useState(false);
+  const [confirm, dialog] = useConfirm();
   const [temp, setTemp] = useState('');
 
   const patch = async (body) => {
@@ -105,7 +109,12 @@ function Row({ u, me, onChange, onError }) {
     }
   };
   const remove = async () => {
-    if (!window.confirm(`Remove ${u.username}'s profile?`)) return;
+    const yes = await confirm({
+      title: t('Remove {name}?', { name: u.username }),
+      text: t("Their owned and wanted games, play notes and API keys go with it. This can't be undone."),
+      action: t('Remove user'),
+    });
+    if (!yes) return;
     try {
       await api(`/users/${u.id}`, { method: 'DELETE' });
       onChange();
@@ -120,33 +129,34 @@ function Row({ u, me, onChange, onError }) {
         <div className="mr-auto">
           <div className="font-medium">{u.username}</div>
           <div className="text-xs text-muted">
-            {u.is_admin ? 'Admin' : 'User'}
-            {!u.is_active && ' · turned off'}
-            {u.must_change_password && ' · has to choose a password'}
-            {u.requestarr_name ? ` · ${u.requestarr_name} in Requestarr` : ' · not linked to Requestarr'}
+            {u.is_admin ? t('Admin') : t('User')}
+            {!u.is_active && ` · ${t('turned off')}`}
+            {u.must_change_password && ` · ${t('has to choose a password')}`}
+            {u.requestarr_name ? ` · ${t('{name} in Requestarr', { name: u.requestarr_name })}` : ` · ${t('not linked to Requestarr')}`}
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           <button className="btn-quiet" onClick={() => patch({ role: u.is_admin ? 'user' : 'admin' })}>
-            {u.is_admin ? 'Make user' : 'Make admin'}
+            {u.is_admin ? t('Make user') : t('Make admin')}
           </button>
           {u.id !== me.id && (
             <button className="btn-quiet" onClick={() => patch({ is_active: !u.is_active })}>
-              {u.is_active ? 'Turn off' : 'Turn on'}
+              {u.is_active ? t('Turn off') : t('Turn on')}
             </button>
           )}
-          <button className="btn-quiet" onClick={() => setResetting((v) => !v)}>Reset password</button>
-          {u.id !== me.id && <button className="btn-quiet" onClick={remove}>Remove</button>}
+          <button className="btn-quiet" onClick={() => setResetting((v) => !v)}>{t('Reset password')}</button>
+          {u.id !== me.id && <button className="btn-quiet" onClick={remove}>{t('Remove')}</button>}
           <RequestarrName u={u} onSave={patch} />
         </div>
       </div>
       {resetting && (
         <div className="mt-2 flex justify-end gap-2">
-          <input className="field max-w-xs" placeholder="Temporary password" aria-label={`Temporary password for ${u.username}`}
+          <input className="field max-w-xs" placeholder={t('Temporary password')} aria-label={t('Temporary password for {name}', { name: u.username })}
             value={temp} onChange={(e) => setTemp(e.target.value)} />
-          <button className="btn" disabled={!temp} onClick={reset}>Save</button>
+          <button className="btn" disabled={!temp} onClick={reset}>{t('Save')}</button>
         </div>
       )}
+      {dialog}
     </li>
   );
 }
@@ -170,12 +180,13 @@ export default function Users({ me }) {
 
   return (
     <div className="space-y-6">
-      <NewProfile onMade={load} />
+      <h1 className="text-2xl font-semibold">{t('Users')}</h1>
+      <NewUser onMade={load} />
       <div className="card">
-        <h3 className="mb-2 font-medium">Profiles</h3>
+        <h3 className="mb-2 font-medium">{t('Everyone')}</h3>
         {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
         {!users ? (
-          <p className="text-sm text-muted">Loading…</p>
+          <Loading shape="rows" />
         ) : (
           <ul className="divide-y divide-line">
             {users.map((u) => (

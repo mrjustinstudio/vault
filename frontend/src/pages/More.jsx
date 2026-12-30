@@ -1,23 +1,25 @@
 import { Link } from 'react-router';
+import { t } from '../i18n.js';
 
 // Phones: everything that doesn't fit in the bottom bar.
-export default function More({ user, onSignOut }) {
+// Signing out is in the account menu at the top right (DESIGN-RULES.md, B1.4).
+export default function More({ user }) {
   const links = [
-    { to: '/mine', label: 'My games' },
-    { to: '/account', label: 'My account' },
-    { to: '/credits', label: 'Sources and credits' },
+    { to: '/mine', label: t('My games') },
+    { to: '/account', label: t('My account') },
+    { to: '/credits', label: t('Sources and credits') },
     ...(user.is_admin
       ? [
-          { to: '/users', label: 'Profiles' },
-          { to: '/settings', label: 'Settings' },
-          { to: '/logs', label: 'Logs' },
+          { to: '/users', label: t('Users') },
+          { to: '/settings', label: t('Settings') },
+          { to: '/system', label: t('System') },
         ]
       : []),
   ];
   return (
     <div className="card max-w-md">
-      <p className="shelfmark">Signed in as</p>
-      <h2 className="mb-4 mt-1 text-lg font-medium">{user.display_name || user.username}</h2>
+      <h1 className="text-2xl font-semibold">{t('More')}</h1>
+      <p className="mb-4 mt-1 text-sm text-muted">{t('Signed in as {name}', { name: user.display_name || user.username })}</p>
       <ul className="divide-y divide-line">
         {links.map((l) => (
           <li key={l.to}>
@@ -27,7 +29,6 @@ export default function More({ user, onSignOut }) {
           </li>
         ))}
       </ul>
-      <button className="btn-quiet mt-4" onClick={onSignOut}>Sign out</button>
     </div>
   );
 }
