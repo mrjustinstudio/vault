@@ -699,7 +699,14 @@ def _romm_page(http: httpx.Client, offset: int, deadline: float) -> dict:
     except (ValueError, RecursionError):
         # RecursionError: JSON nested far deeper than RomM's answers ever are.
         page = None
-    if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+    # Every item is a game, an object: anything else isn't RomM's answer.
+    # (Python 3.15 reads JSON nested far deeper than 3.13 did, so it's the
+    # shape that's checked, not only that it could be read.)
+    if (
+        not isinstance(page, dict)
+        or not isinstance(page.get("items"), list)
+        or not all(isinstance(rom, dict) for rom in page["items"])
+    ):
         raise RommError(keep("That address answered, but not like RomM. Check it and try again."))
     return page
 

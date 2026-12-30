@@ -309,10 +309,19 @@ def test_odd_values_in_launchbox_and_romm_give_no_500(admin_client, monkeypatch)
     # The odd status is left out; the rating still counts (rated means played).
     assert (r.json()["rows"][0]["play"], r.json()["rows"][0]["rating"]) == ("played", 80)
 
+    # Nested far deeper than RomM's answers: Python 3.13 can't read it, and
+    # 3.15 reads it as lists, which aren't games. Either way it isn't RomM.
     deep = b'{"items": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
     fake_romm(monkeypatch, [], lambda request: httpx.Response(200, content=deep))
     r = romm(admin_client)
     assert r.status_code == 400 and "not like RomM" in r.json()["detail"]
+
+    # Items that aren't games (objects) aren't RomM, on any Python.
+    for items in ([[]], [{"name": "Tetris", "platform_slug": "gb"}, "Tetris"], [None]):
+        answer = {"items": items, "total": len(items)}
+        fake_romm(monkeypatch, [], lambda request, answer=answer: httpx.Response(200, json=answer))
+        r = romm(admin_client)
+        assert r.status_code == 400 and "not like RomM" in r.json()["detail"], items
 
 
 def test_the_parser_itself_refuses_a_doctype(monkeypatch):

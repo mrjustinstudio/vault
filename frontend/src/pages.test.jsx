@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import App from './App.jsx';
+import { headingSkips } from './headings.testutil.js';
 import Connections from './pages/Connections.jsx';
 import DataCard from './pages/DataCard.jsx';
 
@@ -487,10 +488,11 @@ describe('Connections', () => {
     await user.type(address, 'http://192.168.1.99:6502');
     expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(within(form).getByText(/A saved key is only sent to the address it was saved with/)).toBeInTheDocument();
-    await user.type(within(form).getByLabelText("Arcadarr's API key"), 'pasted-key-123');
+    const madeUp = 'k'.repeat(12); // not a real key
+    await user.type(within(form).getByLabelText("Arcadarr's API key"), madeUp);
     await user.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(bodyOf(fetchMock, 'PUT', '/api/connections/arcadarr')).toEqual({ url: 'http://192.168.1.99:6502', api_key: 'pasted-key-123' }),
+      expect(bodyOf(fetchMock, 'PUT', '/api/connections/arcadarr')).toEqual({ url: 'http://192.168.1.99:6502', api_key: madeUp }),
     );
   });
 
@@ -861,6 +863,7 @@ describe('Do we already own this?', () => {
     renderAt('/own?q=tetris');
     expect(await screen.findByRole('heading', { name: 'Look a game up before you buy it' })).toBeInTheDocument();
     const card = await screen.findByRole('article', { name: 'Tetris' });
+    expect(headingSkips()).toEqual([]);
     // A file is not the shelf, and the server has its own answer.
     expect(within(card).getByText('A file')).toBeInTheDocument();
     expect(within(card).getByText('You have it as a file, not on the shelf.')).toBeInTheDocument();

@@ -110,7 +110,7 @@ def check() -> dict:
     except httpx.HTTPError as e:
         log.info("Couldn't check for a new version: %s", e.__class__.__name__)
         state["problem"] = "Couldn't reach GitHub."
-    except (ValueError, TypeError, AttributeError) as e:
+    except (ValueError, TypeError, AttributeError, RecursionError) as e:
         log.info("GitHub's list of releases couldn't be read: %s", e.__class__.__name__)
         state["problem"] = "GitHub's answer couldn't be read."
     _write_state(state)

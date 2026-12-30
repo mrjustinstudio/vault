@@ -274,3 +274,35 @@ def test_one_title_naming_two_games_lands_on_the_main_one():
     assert library.pick([other, main]) is main
     assert library.version_key("Final Fantasy VII (USA) (Disc 2)") == "final fantasy vii (usa)"
     assert library.title_key("Legend of Zelda, The") == library.title_key("The Legend of Zelda")
+
+
+def test_odd_items_from_arcadarr_are_left_out(admin_client, arcadarr):
+    """Anything in Arcadarr's answer that isn't a game it knows is skipped,
+    and the reading goes on."""
+    arcadarr.items["nes"] = [
+        ["not", "a", "game"],
+        "Mega Man",
+        {"title": ["Mega Man"], "names": "Mega Man (USA)", "status": ["owned"]},
+        {"title": None, "names": [None, 7, "Rockman (Japan)"], "status": "owned", "game_id": "7"},
+    ]
+    arcadarr.platforms += [["odd"], {"slug": ["nes"], "game_count": 3}]
+    run = admin_client.post("/api/data/library/refresh").json()["run"]
+    assert run["ok"] is True, run
+    assert server_rows() == {"mega-man": "owned", "final-fantasy-vii": "owned"}
+    with SessionLocal() as db:
+        mega = db.query(Game.id).filter(Game.slug == "mega-man").scalar()
+        assert db.get(ServerGame, mega).arcadarr_id is None  # "7" isn't an id
+
+
+def test_an_answer_too_deep_to_read_is_not_json(arcadarr, monkeypatch):
+    """Python 3.13 gives up on JSON nested very deep (RecursionError): that's
+    an answer that isn't JSON, not a crash."""
+
+    def too_deep(self, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(httpx.Response, "json", too_deep)
+    with SessionLocal() as db:
+        run = db.get(LoadRun, library.run())
+        assert run.ok is False
+        assert run.error == "arcadarr.test sent something that isn't JSON"

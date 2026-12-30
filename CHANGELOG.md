@@ -150,6 +150,8 @@ it's in beta (0.x), a minor version may change how things work.
 
 ### Fixed
 
+- A game's page skipped a heading level before Your rating, which screen readers read as a missing
+  section. Your rating is now a heading one level under the game's name.
 - For you said "Until then, these are the games players rate best" over an empty list. It says it
   now only when there are games to show.
 - Using an API key while the database was busy saving something else could wait 30 seconds, then

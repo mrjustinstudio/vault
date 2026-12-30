@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import App from './App.jsx';
+import { headingSkips } from './headings.testutil.js';
 
 // My account: where you're signed in, signing one place out, and signing
 // out everywhere.
@@ -53,6 +54,7 @@ describe('Where you’re signed in', () => {
     const section = await screen.findByRole('region', { name: 'Where you’re signed in' });
     const items = await within(section).findAllByRole('listitem');
     expect(items).toHaveLength(3);
+    expect(headingSkips()).toEqual([]);
     expect(items[1]).toHaveTextContent('Firefox · Windows');
     expect(within(items[1]).getByText('This one')).toBeInTheDocument();
     expect(items[2]).toHaveTextContent('A phone');

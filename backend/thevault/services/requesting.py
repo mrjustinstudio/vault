@@ -105,7 +105,7 @@ def _call(
 def _json(r: httpx.Response) -> dict:
     try:
         data = r.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -271,9 +271,13 @@ def refresh(user: User, marks: list[Mark]) -> bool:
         return False
     try:
         rows = r.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
-    by_id = {row.get("id"): row for row in rows if isinstance(row, dict)} if isinstance(rows, list) else {}
+    by_id = (
+        {row["id"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), int)}
+        if isinstance(rows, list)
+        else {}
+    )
     changed = False
     for m in asked:
         row = by_id.get(m.request_id)

@@ -96,5 +96,5 @@ def get_json(http: httpx.Client, url: str, method: str = "GET", **kwargs):
     r = request(http, method, url, **kwargs)
     try:
         return r.json()
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:  # RecursionError: nested past what Python reads
         raise SourceError(f"{httpx.URL(url).host} sent something that isn't JSON") from e

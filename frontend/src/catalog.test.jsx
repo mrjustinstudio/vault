@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import App from './App.jsx';
+import { headingSkips } from './headings.testutil.js';
 
 function reply(status, body) {
   return Promise.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) });
@@ -764,6 +765,7 @@ describe('Owned and wanted', () => {
     await user.click(own);
     // Nothing is sent until the question is answered.
     const ask = screen.getByRole('group', { name: 'How do you have it?' });
+    expect(headingSkips()).toEqual([]);
     expect(fetchMock.mock.calls.some(([, i]) => i && i.method === 'PUT')).toBe(false);
     await user.click(within(ask).getByRole('button', { name: 'On the shelf' }));
     await waitFor(() => expect(own).toHaveAttribute('aria-pressed', 'true'));
@@ -1024,6 +1026,9 @@ describe('Ratings', () => {
     renderAt('/consoles/nes/games/mega-man');
     const rating = await screen.findByRole('group', { name: 'Your rating' });
     expect(within(rating).getByText('Not rated')).toBeInTheDocument();
+    // Your rating is a section of its own: an h2 under the game's h1, never an h3.
+    expect(screen.getByRole('heading', { name: 'Your rating', level: 2 })).toBeInTheDocument();
+    expect(headingSkips()).toEqual([]);
     expect(screen.getByText('Our house:')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: '82 out of 100' })).toBeInTheDocument();
     expect(screen.getByText('from 2 people')).toBeInTheDocument();
@@ -1109,6 +1114,7 @@ describe('Ratings', () => {
     renderAt('/rate');
     expect(await screen.findByRole('heading', { name: 'Rate games you know' })).toBeInTheDocument();
     const list = await screen.findByRole('list', { name: 'Games to rate' });
+    expect(headingSkips()).toEqual([]);
     expect(screen.getByText('Games from NES.')).toBeInTheDocument();
     const user = userEvent.setup();
     const tetris = within(list).getByRole('group', { name: 'Your rating for Tetris' });
@@ -1155,6 +1161,7 @@ describe('For you', () => {
     expect(await screen.findByRole('heading', { name: 'For you' })).toBeInTheDocument();
     const list = await screen.findByRole('list', { name: 'Suggestions' });
     expect(within(list).getByText('Because you gave The Legend of Zelda 95 · the same series: The Legend of Zelda')).toBeInTheDocument();
+    expect(headingSkips()).toEqual([]);
     const user = userEvent.setup();
     await user.click(within(list).getByRole('button', { name: 'Not for me' }));
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Zelda II' })).not.toBeInTheDocument());
@@ -1221,6 +1228,7 @@ describe('Lists', () => {
     expect(await screen.findByRole('heading', { name: 'Lists' })).toBeInTheDocument();
     const list = await screen.findByRole('list', { name: 'Lists' });
     expect(within(list).getByRole('link', { name: 'Chrono Trigger' })).toHaveAttribute('href', '/consoles/snes/games/chrono');
+    expect(headingSkips()).toEqual([]);
     expect(within(list).getByText('Score 93')).toBeInTheDocument();
     const user = userEvent.setup();
     await user.selectOptions(screen.getByLabelText('Rated by at least'), '50 people');

@@ -77,7 +77,7 @@ def _said(r: httpx.Response) -> str:
     """IGDB's own words about a refused query, on one line."""
     try:
         body = r.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return r.text[:300]
     items = body if isinstance(body, list) else [body]
     parts = []
@@ -131,7 +131,7 @@ class Igdb:
             raise net.SourceError(f"id.twitch.tv answered {r.status_code}")
         try:
             body = r.json()
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             raise net.SourceError("id.twitch.tv sent something that isn't JSON") from e
         signin = body.get("access_token") if isinstance(body, dict) else None
         if not isinstance(signin, str) or not signin:
@@ -186,7 +186,7 @@ class Igdb:
                 raise net.SourceError(f"api.igdb.com answered {r.status_code}")
             try:
                 rows = r.json()
-            except ValueError as e:
+            except (ValueError, RecursionError) as e:
                 raise net.SourceError("api.igdb.com sent something that isn't JSON") from e
             if not isinstance(rows, list):
                 raise net.SourceError("api.igdb.com sent something unexpected")

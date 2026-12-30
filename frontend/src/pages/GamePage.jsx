@@ -225,7 +225,7 @@ function PlayStatus({ console: consoleSlug, game, initial, house }) {
         </form>
       )}
       <div className="space-y-2 border-t border-line pt-3">
-        <h3 className="text-sm font-medium">{t('Your rating')}</h3>
+        <h2 className="text-sm font-medium">{t('Your rating')}</h2>
         <RatingPicker value={play?.rating ?? null} style={style} busy={busy} onChange={rate} />
         {house && (
           <p className="flex flex-wrap items-center gap-2 text-sm text-muted">

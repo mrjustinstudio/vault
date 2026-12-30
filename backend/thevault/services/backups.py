@@ -197,8 +197,10 @@ def info(path: Path) -> dict:
     try:
         with zipfile.ZipFile(path) as zf:
             manifest = json.loads(zf.read(MANIFEST))
+        if not isinstance(manifest, dict):
+            raise ValueError("not a manifest")
         out.update({k: manifest.get(k, out[k]) for k in ("created_at", "version", "schema", "counts")})
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+    except (OSError, KeyError, ValueError, RecursionError, zipfile.BadZipFile):
         out["problem"] = "Not a backup The Vault can read."
     return out
 
@@ -303,7 +305,7 @@ def _unpack(path: Path, into: Path) -> Path:
             target = into / DB_NAME
             with zf.open(DB_NAME) as src, open(target, "wb") as dst:
                 shutil.copyfileobj(src, dst)
-    except (zipfile.BadZipFile, ValueError, OSError) as e:
+    except (zipfile.BadZipFile, ValueError, RecursionError, OSError) as e:
         raise BackupError(tr("This isn't a backup of The Vault.")) from e
     _check_db(target)
     return target

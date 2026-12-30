@@ -11,3 +11,7 @@ d12c8c7fec0b1941ca2c90ab3703dd383182f644:backend/tests/test_igdb.py:generic-api-
 d12c8c7fec0b1941ca2c90ab3703dd383182f644:backend/tests/test_igdb.py:generic-api-key:428
 d12c8c7fec0b1941ca2c90ab3703dd383182f644:frontend/src/pages.test.jsx:generic-api-key:390
 d12c8c7fec0b1941ca2c90ab3703dd383182f644:frontend/src/igdb.test.jsx:generic-api-key:207
+# 2026-12-30, quality.yml run 52800604224: the made-up Arcadarr key typed
+# into the Connections test ('pasted-key-123'), checked by hand. The test
+# now uses a value that doesn't look like a key.
+35383e680e7894b8b3a29c0cb02400ba32832b39:frontend/src/pages.test.jsx:generic-api-key:493

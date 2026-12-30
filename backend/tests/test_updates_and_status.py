@@ -252,3 +252,17 @@ def test_the_version_is_the_one_in_pyproject_spelled_like_the_tag():
     assert thevault.semver("1.0.0rc2") == "1.0.0-rc.2"
     assert thevault.semver("1.0.0a3") == "1.0.0-alpha.3"
     assert thevault.semver("1.0.0") == "1.0.0"
+
+
+def test_an_answer_too_deep_to_read_is_a_problem_not_a_crash(admin_client, github, monkeypatch):
+    """Python 3.13 gives up on JSON nested very deep (RecursionError)."""
+    read = httpx.Response.json
+
+    def too_deep(self, **kwargs):
+        if str(self.request.url) == updates.RELEASES_URL:
+            raise RecursionError("maximum recursion depth exceeded")
+        return read(self, **kwargs)
+
+    monkeypatch.setattr(httpx.Response, "json", too_deep)
+    up = admin_client.post("/api/system/update/check").json()
+    assert up["available"] is False and up["problem"] == "GitHub's answer couldn't be read."

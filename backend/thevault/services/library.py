@@ -131,19 +131,24 @@ def match_console(
     found: dict[int, tuple[str, int | None]] = {}
     unmatched: list[str] = []
     for item in items:
-        status = item.get("status")
-        if status not in _RANK:
+        # Only games (objects) with a status this knows; anything odd in
+        # Arcadarr's answer is left out instead of stopping the reading.
+        status = item.get("status") if isinstance(item, dict) else None
+        if not isinstance(status, str) or status not in _RANK:
             continue
-        ids = {by_name[k] for k in (version_key(n) for n in item.get("names") or []) if k in by_name}
+        names = item.get("names") if isinstance(item.get("names"), list) else []
+        title = item.get("title") if isinstance(item.get("title"), str) else ""
+        ids = {by_name[k] for k in (version_key(n) for n in names if isinstance(n, str)) if k in by_name}
         if not ids:
-            ids = set(by_title.get(title_key(item.get("title") or ""), []))
+            ids = set(by_title.get(title_key(title), []))
         if not ids:
-            unmatched.append(str(item.get("title") or "(no title)"))
+            unmatched.append(title[:200] or "(no title)")
             continue
         game = pick([games[i] for i in ids])
         old = found.get(game.id)
         if old is None or _RANK[status] > _RANK[old[0]]:
-            found[game.id] = (status, item.get("game_id"))
+            gid = item.get("game_id")
+            found[game.id] = (status, gid if isinstance(gid, int) and not isinstance(gid, bool) else None)
     return found, unmatched
 
 
@@ -211,7 +216,11 @@ def run(
                 systems = _get(http, "/api/platforms")
                 if not isinstance(systems, list):
                     raise net.SourceError("Arcadarr sent something unexpected for its systems")
-                theirs = {p.get("slug"): p.get("game_count") or 0 for p in systems if isinstance(p, dict)}
+                theirs = {
+                    p["slug"]: p.get("game_count") or 0
+                    for p in systems
+                    if isinstance(p, dict) and isinstance(p.get("slug"), str)
+                }
                 with_games = {cid for (cid,) in db.execute(select(Game.console_id).distinct())}
                 consoles = [
                     c
