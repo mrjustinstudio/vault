@@ -47,6 +47,26 @@ CSP = (
     "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 
+# No request body is read past this. Every request The Vault takes is a few
+# KB at most (the biggest is a settings form); without a limit anyone who
+# can reach the server, signed in or not, could send one of any size and it
+# would be kept in memory. Bigger ones get 413.
+MAX_BODY = 1024 * 1024
+
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _cross_site_change(request: Request) -> bool:
+    """A change to the API sent by a page of another site with the browser's
+    sign-in cookie. Another address under the same parent domain counts
+    (the other apps on the same server name are "same-site"), since
+    SameSite=Lax cookies go with those. The browser says where a request
+    came from in Sec-Fetch-Site; its own page says same-origin. Clients
+    that send no Sec-Fetch-Site (scripts) pass."""
+    if request.method not in UNSAFE_METHODS or not request.url.path.startswith("/api/"):
+        return False
+    return request.headers.get("sec-fetch-site") in ("cross-site", "same-site")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -85,12 +105,21 @@ def create_app() -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        max_body_size=MAX_BODY,
     )
     app.state.login_throttle = LoginThrottle()
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        if _cross_site_change(request):
+            response = JSONResponse(
+                {
+                    "detail": "That change came from another site, so it was refused. Make it on The Vault's own page."
+                },
+                status_code=403,
+            )
+        else:
+            response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")

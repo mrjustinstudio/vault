@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import UTC, datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -14,6 +15,12 @@ ROLES = (ROLE_ADMIN, ROLE_USER)
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def new_epoch() -> int:
+    """A new profile's first session number: random, so a sign-in kept from
+    a removed profile can't fit the next profile SQLite gives the same id."""
+    return secrets.randbelow(2**62) + 1
 
 
 class User(Base):
@@ -34,8 +41,8 @@ class User(Base):
     # person chooses their own at their next sign-in.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     # Bumped whenever the password changes, which signs out every other
-    # session of this profile.
-    session_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    # session of this profile. It starts at a random number (new_epoch).
+    session_epoch: Mapped[int] = mapped_column(Integer, default=new_epoch)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

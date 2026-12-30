@@ -31,7 +31,8 @@ NAMES = {"arcadarr": "Arcadarr", "requestarr": "Requestarr"}
 
 
 class ServiceIn(BaseModel):
-    # Leave either out (or empty) to keep the one already in use.
+    # Leave either out (or empty) to keep the one already in use. The key can
+    # be left out only when the address stays the same.
     url: str | None = Field(default=None, max_length=300)
     api_key: str | None = Field(default=None, max_length=300)
 
@@ -122,7 +123,17 @@ def check_and_save(
     name = NAMES[service]
     now = connections.get(service)
     url = (body.url or "").strip().rstrip("/") or now.url
-    key = (body.api_key or "").strip() or now.key
+    key = (body.api_key or "").strip()
+    if not key and now.key:
+        # The saved key goes only to the address it was saved with: one typed
+        # for a new address could belong to anyone.
+        if not connections.same_address(url, now.url):
+            raise HTTPException(
+                status_code=422,
+                detail=f"The address changed, so paste {name}'s key again. A saved key is only sent to "
+                "the address it was saved with. Nothing was saved.",
+            )
+        key = now.key
     if not url or not key:
         raise HTTPException(status_code=422, detail=f"Give {name}'s address and its key.")
     if not connections.URL_RE.match(url):

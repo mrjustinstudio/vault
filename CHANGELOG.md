@@ -3,6 +3,31 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
+## 0.9.1 (unreleased): security fixes for 0.9.0
+
+Only security fixes, for anyone still on 0.9.0 (`:latest` until a stable 0.10 is out). No
+database change, nobody is signed out, nothing to do but update. The fix for a removed person's
+sign-in is also in 0.10.0-beta.2; the others come in the next 0.10 release.
+
+### Security
+
+- No request over 1 MB is read any more. Before, anyone who could reach The Vault, signed in or
+  not, could send one of any size to the sign-in page and it was kept in memory, which could
+  use it all up and stop The Vault. Everything The Vault takes is far smaller.
+- After a person was removed, a browser they were still signed in on could open the account of
+  the next person added (The Vault gives the new person the removed one's number). Every new
+  person now starts with a random session number, and for people added before this update, a
+  sign-in made before their account existed is refused.
+- A page of another site, including another app on the same server name or address, could make
+  some changes with your sign-in (sign you out, or have an admin start a data refresh), since
+  the browser sends the sign-in cookie to those addresses. Now a change the browser says came
+  from another site is refused. Your own pages and scripts aren't affected.
+- On Settings > Connections, changing only Arcadarr's or Requestarr's address sent the saved key
+  to the new address, where whoever runs it could read it. Now a new address needs the key
+  pasted again, and isn't contacted until then.
+- The image no longer carries pip, whose old copy of part of setuptools (CVE-2025-47273) security
+  scanners flag. Nothing in The Vault used it.
+
 ## 0.9.0 (2026-12-27): first public beta
 
 Before this, The Vault was built and run privately on one home server from December 2026:

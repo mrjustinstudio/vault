@@ -79,9 +79,11 @@ def test_paste_the_arcadarr_key(admin_client, apps, caplog):
     assert arc.calls["/api/platforms"] >= 2
     assert arc.keys == {"wrong-key-123", ARC_KEY}
 
-    # A new address alone keeps the saved key, and is checked too.
+    # A new address is checked too, with the key typed again.
     arc.down = True
-    r = admin_client.put("/api/connections/arcadarr", json={"url": "http://arcadarr.test:6503"})
+    r = admin_client.put(
+        "/api/connections/arcadarr", json={"url": "http://arcadarr.test:6503", "api_key": ARC_KEY}
+    )
     assert r.status_code == 400 and r.json()["detail"].endswith("Nothing was saved.")
     assert connections.get("arcadarr").url == ARC_URL
 

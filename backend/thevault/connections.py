@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
@@ -68,6 +69,23 @@ def get(service: str) -> Conn:
     url, url_from = _pick(saved, f"{PREFIX}{service}.url", getattr(settings, f"{service}_url"))
     key, key_from = _pick(saved, f"{PREFIX}{service}.api_key", getattr(settings, f"{service}_api_key"))
     return Conn(url.rstrip("/"), key, url_from, key_from)
+
+
+def _address(url: str) -> tuple:
+    """What makes two addresses the same server: scheme, login name, host,
+    port (the scheme's own when none is given) and path."""
+    try:
+        u = urlsplit(url.strip())
+        port = u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+    except ValueError:
+        return ("?", url)
+    return (u.scheme.lower(), u.username, (u.hostname or "").lower(), port, u.path.rstrip("/"))
+
+
+def same_address(a: str, b: str) -> bool:
+    """Whether a saved key may be sent to address a: only when it is the
+    address the key was saved with (b). A key never follows a new address."""
+    return bool(a and b) and _address(a) == _address(b)
 
 
 def describe(service: str) -> dict:

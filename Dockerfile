@@ -16,7 +16,13 @@ WORKDIR /app
 COPY backend/pyproject.toml ./
 COPY backend/thevault ./thevault
 COPY --from=frontend /app/backend/thevault/static ./thevault/static
-RUN pip install .
+# pip is only needed to install The Vault. It carries an old copy of part of
+# setuptools (70.3.0, CVE-2025-47273), so it leaves the image afterwards, with
+# the copy of pip Python keeps for ensurepip; nothing at run time uses either.
+RUN pip install . \
+ && python -m pip uninstall --yes pip \
+ && rm -rf /usr/local/lib/python3*/ensurepip/_bundled \
+ && ! python -c "import pip" 2>/dev/null
 
 ENV THEVAULT_DATA_DIR=/data
 # The container starts as root only to give /data to PUID:PGID, then runs as
