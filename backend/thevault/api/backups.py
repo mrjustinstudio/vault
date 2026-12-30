@@ -57,9 +57,10 @@ def download_backup(name: str, _: User = Depends(require_admin)) -> FileResponse
     path = backups.path_of(name)
     if path is None:
         raise HTTPException(status_code=404, detail=tr("No such backup."))
-    # Reviewed: backups.path_of only returns a backup file inside the backups folder.
+    # Reviewed: backups.path_of picks the file from the backups folder's own listing,
+    # so the name from the request never builds this path.
     # codeql[py/path-injection]
-    return FileResponse(path, media_type="application/zip", filename=name)
+    return FileResponse(path, media_type="application/zip", filename=path.name)
 
 
 @router.delete("/{name}", status_code=204)

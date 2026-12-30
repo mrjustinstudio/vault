@@ -182,8 +182,26 @@ def test_only_admins_see_backups_and_names_stay_in_the_folder(app, admin_client)
     assert client_for(app).get("/api/backups").status_code == 401
     assert admin_client.get("/api/backups/..%2Fvault.db").status_code == 404
     assert admin_client.get("/api/backups/vault.db").status_code == 404
+    # A real backup downloads as itself.
+    got = admin_client.get(f"/api/backups/{b['name']}")
+    assert got.status_code == 200 and got.content[:2] == b"PK"
+    assert b["name"] in got.headers["content-disposition"]
+    # A name in the right form that isn't in the folder, and one that's a folder, aren't found.
+    unknown = b["name"].replace("-manual", "-scheduled")
+    assert admin_client.get(f"/api/backups/{unknown}").status_code == 404
+    assert admin_client.delete(f"/api/backups/{unknown}").status_code == 404
+    r = admin_client.post(f"/api/backups/{unknown}/restore", json={"confirm": True})
+    assert (r.status_code, r.json()["detail"]) == (400, "No such backup.")
+    stray = backups.folder() / unknown
+    stray.mkdir()
+    try:
+        assert backups.NAME.match(stray.name) and backups.path_of(stray.name) is None
+        assert admin_client.get(f"/api/backups/{stray.name}").status_code == 404
+    finally:
+        stray.rmdir()
     assert admin_client.delete(f"/api/backups/{b['name']}").status_code == 204
     assert admin_client.delete(f"/api/backups/{b['name']}").status_code == 404
+    assert admin_client.get(f"/api/backups/{b['name']}").status_code == 404
 
 
 def test_the_daily_backup_keeps_the_newest_few(admin_client, monkeypatch):

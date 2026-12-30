@@ -203,11 +203,13 @@ def list_all() -> list[dict]:
 
 
 def path_of(name: str) -> Path | None:
-    """The backup file with this name, only ever one in the backups folder."""
+    """The backup file with this name, only ever one in the backups folder.
+    It is picked from the folder's own listing, so the name a request sends
+    never builds a path; NAME also has no room for a slash or "..". Download,
+    delete and restore all find their file here."""
     if not NAME.match(name or ""):
         return None
-    path = folder() / name
-    return path if path.is_file() else None
+    return next((p for p in folder().iterdir() if p.name == name and p.is_file()), None)
 
 
 def delete(name: str) -> bool:

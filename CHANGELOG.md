@@ -3,7 +3,7 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
-## 0.10.0-beta.1 (2026-12-29): second public beta
+## 0.10.0-beta.1 (2026-12-30): second public beta
 
 - A server running a beta is told when its full release, or a newer one, is out.
 - The log no longer shows the first letters of an API key when one is made or taken back.
