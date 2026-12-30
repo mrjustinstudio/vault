@@ -1,10 +1,16 @@
 name: release
 
-# A version tag (v0.9.0) builds the Docker image for amd64 and arm64 and
-# publishes it as ghcr.io/<owner>/vault:<tag> and :latest. Nothing is
-# published unless the tag matches the version in the code, the tagged
-# commit is on main, and every test passes on it. It needs nothing but the
-# repository's own GITHUB_TOKEN.
+# A version tag (v0.9.0) builds the Docker image for amd64 and arm64,
+# publishes it as ghcr.io/<owner>/vault:<version>, and makes the GitHub
+# release with that version's notes from CHANGELOG.md.
+#
+# A tag with a hyphen (v1.0.0-rc1) is a pre-release: its release is marked
+# pre-release and its image doesn't move :latest. Any other tag is a full
+# release: marked Latest on GitHub, and its image becomes :latest too.
+#
+# Nothing is published unless the tag matches the version in the code, the
+# tagged commit is on main, and every test passes on it. It needs nothing but
+# the repository's own GITHUB_TOKEN.
 
 on:
   push:
@@ -13,7 +19,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -25,6 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.name.outputs.image }}
+      version: ${{ steps.name.outputs.version }}
+      final: ${{ steps.name.outputs.final }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,10 +48,20 @@ jobs:
           echo "Tag ${GITHUB_REF_NAME}, server ${version}, web app ${web}"
           test "${GITHUB_REF_NAME}" = "v${version}"
           test "${web}" = "${version}"
-      - name: Image name
+      - name: Image name, version, and whether it's a full release
         id: name
         # Image names must be lower case; owners can have capitals.
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vault" >> "$GITHUB_OUTPUT"
+        # 1.2.3 is a full release; 1.2.3-rc1 (anything with a hyphen) is a
+        # pre-release, so it doesn't move :latest.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          case "$version" in *-*) final=false ;; *) final=true ;; esac
+          echo "Version ${version}, full release: ${final}"
+          {
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vault"
+            echo "version=${version}"
+            echo "final=${final}"
+          } >> "$GITHUB_OUTPUT"
 
   # ---------- The same checks as every push, on the tagged commit ----------
   backend:
@@ -137,13 +155,63 @@ jobs:
       - name: Create multi-arch manifest
         env:
           IMAGE: ${{ needs.check.outputs.image }}
+          FINAL: ${{ needs.check.outputs.final }}
         run: |
-          docker buildx imagetools create \
-            --tag "${IMAGE}:${GITHUB_REF_NAME}" \
-            --tag "${IMAGE}:latest" \
+          tags=(--tag "${IMAGE}:${GITHUB_REF_NAME}")
+          # Only a full release becomes :latest.
+          if [ "${FINAL}" = "true" ]; then tags+=(--tag "${IMAGE}:latest"); fi
+          docker buildx imagetools create "${tags[@]}" \
             "${IMAGE}:${GITHUB_REF_NAME}-amd64" \
             "${IMAGE}:${GITHUB_REF_NAME}-arm64"
       - name: Show it
         env:
           IMAGE: ${{ needs.check.outputs.image }}
         run: docker buildx imagetools inspect "${IMAGE}:${GITHUB_REF_NAME}"
+
+  # ---------- The GitHub release ----------
+  github-release:
+    name: GitHub release
+    needs: [check, manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      IMAGE: ${{ needs.check.outputs.image }}
+      VERSION: ${{ needs.check.outputs.version }}
+      FINAL: ${{ needs.check.outputs.final }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: This version's notes from CHANGELOG.md
+        run: |
+          # The lines under "## <version> (date): ..." (or "## [<version>]")
+          # up to the next "## " heading.
+          awk -v v="$VERSION" '
+            !on && ($0 == "## " v || index($0, "## " v " ") == 1 || index($0, "## [" v "]") == 1) { on = 1; next }
+            on && /^## / { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::warning::CHANGELOG.md has no section for ${VERSION}."
+            echo "See CHANGELOG.md." > notes.md
+          fi
+          printf '\n**Docker image:** `%s:%s` (amd64 and arm64)\n' "$IMAGE" "$GITHUB_REF_NAME" >> notes.md
+          cat notes.md
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A full release is marked Latest; a pre-release never is.
+          if [ "$FINAL" = "true" ]; then
+            flags=(--latest --prerelease=false)
+          else
+            flags=(--prerelease --latest=false)
+          fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # Made by hand already: keep its title and notes, fix only the marks.
+            echo "::notice::The release for ${GITHUB_REF_NAME} already exists; only its marks are set."
+            gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "The Vault ${VERSION}" --notes-file notes.md "${flags[@]}"
+          fi
