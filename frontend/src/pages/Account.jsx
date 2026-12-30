@@ -9,8 +9,8 @@ import ThemeChoice from '../ThemeChoice.jsx';
 import ChangePassword from './ChangePassword.jsx';
 
 // Your own settings: light or dark on this device, your language, your
-// password, whether the server's games are yours, and your data: take it,
-// or delete it.
+// password, whether the server's games are yours, whether others can pick
+// games with you, and your data: take it, or delete it.
 
 // The language the pages come in, saved on the account so it follows the
 // person to every device. Empty follows the browser's.
@@ -90,6 +90,52 @@ function ServerGames({ user, onDone }) {
         <span>{t("Count the games in the server's library as mine")}</span>
       </label>
       <p className="text-xs text-muted">{t('When this is off, they show as “Server” instead of “Owned”.')}</p>
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// Picking together: off until the person turns it on (api/play.py). The
+// words say plainly what it gives away.
+function PickTogether({ user, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const change = async (on) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api('/me/pick-together', { method: 'PUT', body: { on } });
+      await onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card max-w-sm space-y-2" aria-labelledby="pick-together">
+      <h2 id="pick-together" className="text-lg font-medium">
+        {t('Picking games together')}
+      </h2>
+      <label className="flex min-h-11 items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1 size-5"
+          checked={Boolean(user.pick_together)}
+          disabled={busy}
+          onChange={(e) => change(e.target.checked)}
+        />
+        <span>{t('Others here can pick games with you')}</span>
+      </label>
+      <p className="text-xs text-muted">
+        {t('On “What should we play?”, they could then work out which games you own or have finished. Turning it off counts at once.')}
+      </p>
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}
@@ -200,6 +246,7 @@ export default function Account({ user, onDone, themeChoice, onThemeChoice }) {
         <ChangePassword onDone={onDone} />
       </div>
       <ServerGames user={user} onDone={onDone} />
+      <PickTogether user={user} onDone={onDone} />
       <YourData onDone={onDone} />
     </div>
   );

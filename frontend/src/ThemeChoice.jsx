@@ -4,7 +4,7 @@ import { t } from './i18n.js';
 // Light or dark on this device: System (the default), Light or Dark. It
 // switches at once, so there's nothing to save. On My account for everyone,
 // and on Settings > General for the admin.
-export default function ThemeChoice({ choice, onChange, heading: Heading = 'h3', headingClass = 'font-medium' }) {
+export default function ThemeChoice({ choice, onChange, heading: Heading = 'h2', headingClass = 'font-medium' }) {
   return (
     <section className="card space-y-3" aria-labelledby="appearance">
       <Heading id="appearance" className={headingClass}>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import UTC, date, datetime
 
 from sqlalchemy import (
@@ -27,6 +28,20 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+# Picking together ("What should we play?" with other people here): whether a
+# person who never touched the switch can be picked. Off: nobody's games or
+# finished list are used until they turn it on themselves. The owner confirms
+# this in their run-through; changing it here changes everyone who never chose
+# (a stored None), and leaves alone everyone who did.
+PICK_TOGETHER_DEFAULT = False
+
+
+def new_epoch() -> int:
+    """A new profile's first session number: random, so a sign-in kept from
+    a removed profile can't fit the next profile SQLite gives the same id."""
+    return secrets.randbelow(2**62) + 1
+
+
 class User(Base):
     """A Vault profile. Everyone signs in with a user name and password, and
     later steps hang each person's own marks (owned, wanted) off this row."""
@@ -45,8 +60,8 @@ class User(Base):
     # person chooses their own at their next sign-in.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     # Bumped whenever the password changes, which signs out every other
-    # session of this profile.
-    session_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    # session of this profile. Starts at a random number (new_epoch).
+    session_epoch: Mapped[int] = mapped_column(Integer, default=new_epoch)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
@@ -63,6 +78,9 @@ class User(Base):
     # The language the pages come in (en, es, fr, de, pt-BR); None follows
     # the browser's.
     language: Mapped[str | None] = mapped_column(String(16), default=None)
+    # Others here can pick games with this person (see PICK_TOGETHER_DEFAULT).
+    # None: never chosen.
+    pick_together: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
     @property
     def is_admin(self) -> bool:
@@ -71,6 +89,10 @@ class User(Base):
     @property
     def counts_server_games(self) -> bool:
         return self.is_admin if self.server_games_mine is None else self.server_games_mine
+
+    @property
+    def picks_together(self) -> bool:
+        return PICK_TOGETHER_DEFAULT if self.pick_together is None else self.pick_together
 
 
 class Picture(Base):

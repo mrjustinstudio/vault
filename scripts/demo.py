@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import sqlite3
 import struct
 import sys
@@ -118,8 +119,8 @@ def seed(con: sqlite3.Connection, data: Path) -> None:
         # "!" can't match any password: these people exist only for the demo.
         cur = con.execute(
             "INSERT INTO users (username_key, username, password_hash, role, is_active, must_change_password,"
-            " session_epoch, created_at, server_games_mine) VALUES (?, ?, '!', ?, ?, 0, 0, ?, 0)",
-            (key, name, role, active, stamp(days=30)),
+            " session_epoch, created_at, server_games_mine) VALUES (?, ?, '!', ?, ?, 0, ?, ?, 0)",
+            (key, name, role, active, secrets.randbelow(2**62) + 1, stamp(days=30)),
         )
         ids[key] = cur.lastrowid
 

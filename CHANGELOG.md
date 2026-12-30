@@ -3,12 +3,44 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
-## Unreleased
+## 0.10.0-beta.2 (2026-12-30): third public beta
 
+### Security
+
+- After a person was removed, a browser they were still signed in on could open the account of
+  the next person added. This affects 0.9.0 and 0.10.0-beta.1. Every new person now starts with
+  a random session number, and for people added before this update, a sign-in made before their
+  account existed is refused. Nobody is signed out by the update.
+  What to do: update to 0.10.0-beta.2. Until you can, don't add a person after removing one.
+
+### Added
+
+- What should we play? (new page in the menu): choose how many are playing (just me, 2 or
+  more, 4 or more, together or not), a mood (relaxed, quick fun, funny, scary, a good story,
+  brainy) or a genre, and what to pick from (what we have, the server, my shelf, everything).
+  Games you finished are left out unless you say. Pick for me draws one game at a time, with
+  Another and Open; the list below shows every match, best first. The page says how many
+  games IGDB couldn't answer for, rather than guessing. Scores weigh how many people rated a
+  game, so one 100 from one critic can't come first. Only your own marks and play status are
+  used. New API: `GET /api/play`, `/api/play/pick` and `/api/play/choices`.
+- Picking games together: on What should we play?, **Who's playing** adds other people, so
+  their shelves count and the games they finished are left out. Only people who turned on
+  **Others here can pick games with you** on My account can be added. It is off for everyone
+  to start, admins too, and the server checks it on every pick, so turning it off counts at
+  once. Anyone else gets the same answer as a person who doesn't exist. New API:
+  `GET /api/play/people`, `PUT /api/me/pick-together`, and `with` on the play routes.
 - I own this asks once how you have the game: On the shelf (the cartridge or disc) or A file,
   or Don't say. The answer is remembered on that device for the next game, and can be changed on
   the game page with one tap. Owning a game on the shelf and having its file on the server stay
   two separate things.
+- The API description (docs/openapi.json and `/openapi.json`) marks each operation only an
+  admin may use as `x-admin-only`; it answers 403 to anyone else.
+- New quality checks on GitHub (`.github/workflows/quality.yml`): secrets in the history, code
+  patterns, the image's parts, who each route answers, odd input to every route, OWASP ZAP,
+  browser journeys with accessibility checks in light, dark and phone size, and Lighthouse.
+
+### Changed
+
 - Bring my games: a list from another app (RomM, Playnite) comes in as files, unless its own
   form column says otherwise; The Vault's own CSV has a new `form` column (shelf, file or
   empty), which Export my list writes and the import reads. An own you set here without saying
@@ -18,24 +50,7 @@ it's in beta (0.x), a minor version may change how things work.
   the IGDB details The Vault already has. They fill by themselves at the first start after the
   update (a few seconds), and again after each IGDB reading. What IGDB doesn't say stays unknown
   and is never counted as "no".
-- What should we play? (new page in the menu): choose how many are playing (just me, 2 or
-  more, 4 or more, together or not), a mood (relaxed, quick fun, funny, scary, a good story,
-  brainy) or a genre, and what to pick from (what we have, the server, my shelf, everything).
-  Games you finished are left out unless you say. Pick for me draws one game at a time, with
-  Another and Open; the list below shows every match, best first. The page says how many
-  games IGDB couldn't answer for, rather than guessing. Scores weigh how many people rated a
-  game, so one 100 from one critic can't come first. Only your own marks and play status are
-  used. New API: `GET /api/play`, `/api/play/pick` and `/api/play/choices`.
-- Database schema 6 (forward only; a backup is made first).
-- The API description (docs/openapi.json and `/openapi.json`) marks each operation only an
-  admin may use as `x-admin-only`; it answers 403 to anyone else.
-- New quality checks on GitHub (`.github/workflows/quality.yml`): secrets in the history, code
-  patterns, the image's parts, who each route answers, odd input to every route, OWASP ZAP,
-  browser journeys with accessibility checks in light, dark and phone size, and Lighthouse.
 - From the quality checks' first run:
-  - A number too big for the database (in an address, a page number or a game id) is answered
-    422, never a server error. Every whole-number value in the API now has a lowest and a
-    highest value, and the API description says so.
   - Stricter browser rules: no inline styles at all (the start-problem page allows only its own
     style block), camera, microphone, location and other browser features turned off, and the
     pages kept apart from other sites' windows and files.
@@ -43,10 +58,22 @@ it's in beta (0.x), a minor version may change how things work.
     scripts are kept by the browser for a year, and each page's code loads when it is first
     opened. A tab still open from before an update reloads itself once to get the new
     version, rather than going blank.
-  - Headings go in order on every page, the sign-in, setup and first-password pages have a
-    main area and a top heading, and links inside sentences are underlined.
   - The image no longer has pip, nor the old setuptools inside it.
   - GitHub Actions are pinned to exact versions.
+  - Automatic quality runs happen only in the public repository; anyone can start one by hand.
+  - The Lighthouse check runs a page again, at most twice, when Lighthouse itself crashes, and
+    still writes the table for the pages that worked.
+- Database schema 7 (forward only; a backup is made first): step 6 adds the game filter tables
+  and how you own a game, step 7 the picking-together switch.
+
+### Fixed
+
+- A number too big for the database (in an address, a page number or a game id) is answered
+  422, never a server error. Every whole-number value in the API now has a lowest and a
+  highest value, and the API description says so.
+- Headings go in order on every page, the sign-in, setup and first-password pages have a
+  main area and a top heading, and links inside sentences are underlined. Settings > General's
+  Appearance heading had come straight after the page title at the wrong level.
 
 ## 0.10.0-beta.1 (2026-12-30): second public beta
 

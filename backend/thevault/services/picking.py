@@ -20,6 +20,11 @@ Have:
   server    on the server.
   mine      marked I own this.
   all       every game, had or not.
+
+Picking together: `others` are the people picking with this person, each of
+whom turned on "Others here can pick games with you" (api/play.py checks that
+on every request). Their own marks count for "ours" and "mine", and a game
+any of them finished is left out like one of your own.
 """
 
 from __future__ import annotations
@@ -80,6 +85,8 @@ class Ask:
     consoles: list[str] = field(default_factory=list)
     have: str = "ours"
     hide_finished: bool = True
+    # The ids of the people picking with this person (never this person).
+    others: list[int] = field(default_factory=list)
 
 
 def score_column():
@@ -102,25 +109,29 @@ def _any_tag() -> object:
     return exists().where(GameTag.game_id == Game.id, GameTag.kind.in_(("genre", "theme")))
 
 
-def _mine(user: User):
-    return exists().where(Mark.user_id == user.id, Mark.game_id == Game.id, Mark.status == MARK_OWN)
+def _mine(ids: list[int]):
+    return exists().where(Mark.user_id.in_(ids), Mark.game_id == Game.id, Mark.status == MARK_OWN)
+
+
+def _us(user: User, ask: Ask) -> list[int]:
+    return [user.id, *ask.others]
 
 
 def _on_server():
     return exists().where(ServerGame.game_id == Game.id, ServerGame.status == SERVER_OWNED)
 
 
-def _have(user: User, have: str) -> list:
-    """What to pick from. Games someone has always count, unlicensed ones
-    too; Everything (the whole catalog) leaves unlicensed games out, as the
-    console lists do."""
+def _have(ids: list[int], have: str) -> list:
+    """What to pick from, for the people with these ids. Games someone has
+    always count, unlicensed ones too; Everything (the whole catalog) leaves
+    unlicensed games out, as the console lists do."""
     where = [Game.listed.is_(True)]
     if have == "ours":
-        where.append(or_(_on_server(), _mine(user)))
+        where.append(or_(_on_server(), _mine(ids)))
     elif have == "server":
         where.append(_on_server())
     elif have == "mine":
-        where.append(_mine(user))
+        where.append(_mine(ids))
     else:
         where.append(Game.unlicensed.is_(False))
     return where
@@ -149,10 +160,11 @@ def base(db: Session, user: User, ask: Ask) -> tuple[list, dict]:
     and mood choices couldn't judge among the games that pass the other
     filters. GameFacts is an outer join: a game IGDB never matched still
     comes up when no choice needs a fact."""
-    where = _have(user, ask.have)
+    us = _us(user, ask)
+    where = _have(us, ask.have)
     if ask.hide_finished:
         where.append(
-            ~exists().where(Play.user_id == user.id, Play.game_id == Game.id, Play.status == "finished")
+            ~exists().where(Play.user_id.in_(us), Play.game_id == Game.id, Play.status == "finished")
         )
     if ask.consoles:
         where.append(Console.slug.in_(ask.consoles))
@@ -223,10 +235,12 @@ def tags_of(db: Session, game_ids: list[int]) -> dict[int, dict[str, list[str]]]
     return out
 
 
-def genre_counts(db: Session, user: User, have: str) -> list[tuple[str, int]]:
-    """Every genre, with how many games it has among what the person can
-    pick from (have), most first."""
-    where = _have(user, have)
+def genre_counts(
+    db: Session, user: User, have: str, others: list[int] | None = None
+) -> list[tuple[str, int]]:
+    """Every genre, with how many games it has among what the person (and
+    anyone picking with them) can pick from (have), most first."""
+    where = _have([user.id, *(others or [])], have)
     rows = db.execute(
         select(GameTag.name, func.count(GameTag.game_id))
         .join(Game, and_(Game.id == GameTag.game_id))

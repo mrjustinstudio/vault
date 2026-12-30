@@ -4,22 +4,31 @@ GET /api/play           the games that match, best score first, a page at a time
 GET /api/play/pick      one of them at random ("Pick for me"), leaving out the
                         ones already shown (`seen`)
 GET /api/play/choices   the genres to choose from, with how many games each has
+GET /api/play/people    who can be picked with ("Who's playing")
 
-Anyone signed in. Only the person's own marks and play status are read.
+Anyone signed in. The person's own marks and play status are read, and with
+`with` (picking together) those of the people named, each of whom must have
+turned on "Others here can pick games with you" on My account. That is asked
+again on every request, so turning it off counts at once, for a pick someone
+already has open too. Anyone else, admins included, is answered as if no such
+person existed.
 """
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import current_user
 from ..db import get_session
 from ..models import User
 from ..services import picking
-from .bounds import Offset
+from ..words import tr
+from .bounds import DB_MAX, Offset
 from .covers import pictures_for
 from .marks import ownership
 
@@ -32,7 +41,37 @@ Have = Literal["ours", "server", "mine", "all"]
 Mood = Literal["relaxed", "scary", "funny", "quick", "story", "brainy"]
 
 
+# At most this many others pick together with one person.
+MAX_WITH = 10
+PersonId = Annotated[int, Field(ge=1, le=DB_MAX)]
+
+
+def _together(
+    with_: list[PersonId] = Query(
+        default_factory=list,
+        alias="with",
+        max_length=MAX_WITH,
+        description="People picking with you: their ids from /api/play/people",
+    ),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> list[int]:
+    """The people picking with this person. Anyone who hasn't turned picking
+    together on (or is switched off, or gone) gets the same answer as an id
+    nobody has, so the answer never tells who exists or who said no."""
+    out = []
+    for person_id in dict.fromkeys(with_):
+        if person_id == user.id:
+            continue
+        person = db.get(User, person_id)
+        if person is None or not person.is_active or not person.picks_together:
+            raise HTTPException(status_code=404, detail=tr("No such person to pick with."))
+        out.append(person_id)
+    return out
+
+
 def _ask(
+    others: list[int] = Depends(_together),
     players: Players = "any",
     coop: bool = False,
     mood: Mood | None = None,
@@ -49,6 +88,7 @@ def _ask(
         consoles=[c[:64] for c in console if c.strip()],
         have=have,
         hide_finished=finished == "hide",
+        others=others,
     )
 
 
@@ -127,11 +167,26 @@ def pick(
 
 @router.get("/play/choices")
 def choices(
-    have: Have = "ours", user: User = Depends(current_user), db: Session = Depends(get_session)
+    have: Have = "ours",
+    others: list[int] = Depends(_together),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
 ) -> dict:
     """The genres there are among the games to pick from, most games first,
     and the moods."""
     return {
-        "genres": [{"name": n, "games": c} for n, c in picking.genre_counts(db, user, have)],
+        "genres": [{"name": n, "games": c} for n, c in picking.genre_counts(db, user, have, others)],
         "moods": list(picking.MOODS),
     }
+
+
+@router.get("/play/people")
+def people(user: User = Depends(current_user), db: Session = Depends(get_session)) -> dict:
+    """Who's playing: the other people here who turned on picking together,
+    and whether this person has. Nobody else is listed, for admins too."""
+    others = db.scalars(select(User).where(User.id != user.id, User.is_active.is_(True))).all()
+    shown = sorted(
+        ({"id": u.id, "name": u.display_name or u.username} for u in others if u.picks_together),
+        key=lambda p: p["name"].casefold(),
+    )
+    return {"pick_together": user.picks_together, "people": shown}

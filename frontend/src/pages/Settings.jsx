@@ -85,7 +85,7 @@ export function GeneralSettings({ themeChoice, onThemeChoice }) {
   return (
     <div className="space-y-4">
       <SaveBar form="general-settings" dirty={dirty} busy={busy} />
-      {onThemeChoice && <ThemeChoice choice={themeChoice} onChange={onThemeChoice} />}
+      {onThemeChoice && <ThemeChoice choice={themeChoice} onChange={onThemeChoice} heading="h2" />}
       <form id="general-settings" onSubmit={save} className="card space-y-3" aria-labelledby="first-region">
         <h2 id="first-region" className="font-medium">
           {t('Region shown first')}

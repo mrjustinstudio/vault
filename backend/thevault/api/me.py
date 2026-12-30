@@ -89,6 +89,7 @@ def export_for(db: Session, user: User) -> dict:
             "last_sign_in": _stamp(user.last_login_at),
             "password_changed_at": _stamp(user.password_changed_at),
             "server_games_count_as_mine": user.counts_server_games,
+            "others_can_pick_games_with_me": user.picks_together,
             "requestarr_name": user.requestarr_name,
             "language": user.language,
         },
@@ -114,6 +115,22 @@ def set_language(
     user.language = code
     db.commit()
     return {"language": user.language}
+
+
+class PickTogetherIn(BaseModel):
+    on: bool
+
+
+@router.put("/pick-together")
+def set_pick_together(
+    body: PickTogetherIn, user: User = Depends(current_user), db: Session = Depends(get_session)
+) -> dict:
+    """Whether others here can pick games with this person on What should we
+    play?. Turning it off counts at once: every pick asks again."""
+    user = db.get(User, user.id)
+    user.pick_together = body.on
+    db.commit()
+    return {"pick_together": user.picks_together}
 
 
 @router.get("/export")

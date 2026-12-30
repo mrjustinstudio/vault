@@ -275,6 +275,19 @@
         "title": "PasswordReset",
         "type": "object"
       },
+      "PickTogetherIn": {
+        "properties": {
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "PickTogetherIn",
+        "type": "object"
+      },
       "PicturesIn": {
         "properties": {
           "on": {
@@ -674,7 +687,7 @@
   "info": {
     "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, or upload and restore backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin.",
     "title": "The Vault",
-    "version": "0.10.0-beta.1"
+    "version": "0.10.0-beta.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -2657,6 +2670,58 @@
         ]
       }
     },
+    "/api/me/pick-together": {
+      "put": {
+        "description": "Whether others here can pick games with this person on What should we\nplay?. Turning it off counts at once: every pick asks again.",
+        "operationId": "set_pick_together_api_me_pick_together_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PickTogetherIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Pick Together Api Me Pick Together Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "summary": "Set Pick Together",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/server-games": {
       "put": {
         "description": "Count Arcadarr's library as this person's own games, or not.",
@@ -2951,6 +3016,23 @@
               "title": "Finished",
               "type": "string"
             }
+          },
+          {
+            "description": "People picking with you: their ids from /api/play/people",
+            "in": "query",
+            "name": "with",
+            "required": false,
+            "schema": {
+              "description": "People picking with you: their ids from /api/play/people",
+              "items": {
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 10,
+              "title": "With",
+              "type": "array"
+            }
           }
         ],
         "responses": {
@@ -3011,6 +3093,23 @@
               "title": "Have",
               "type": "string"
             }
+          },
+          {
+            "description": "People picking with you: their ids from /api/play/people",
+            "in": "query",
+            "name": "with",
+            "required": false,
+            "schema": {
+              "description": "People picking with you: their ids from /api/play/people",
+              "items": {
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 10,
+              "title": "With",
+              "type": "array"
+            }
           }
         ],
         "responses": {
@@ -3046,6 +3145,38 @@
           }
         ],
         "summary": "Choices",
+        "tags": [
+          "play"
+        ]
+      }
+    },
+    "/api/play/people": {
+      "get": {
+        "description": "Who's playing: the other people here who turned on picking together,\nand whether this person has. Nobody else is listed, for admins too.",
+        "operationId": "people_api_play_people_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response People Api Play People Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "summary": "People",
         "tags": [
           "play"
         ]
@@ -3173,6 +3304,23 @@
               ],
               "title": "Finished",
               "type": "string"
+            }
+          },
+          {
+            "description": "People picking with you: their ids from /api/play/people",
+            "in": "query",
+            "name": "with",
+            "required": false,
+            "schema": {
+              "description": "People picking with you: their ids from /api/play/people",
+              "items": {
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 10,
+              "title": "With",
+              "type": "array"
             }
           }
         ],

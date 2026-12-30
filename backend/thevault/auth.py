@@ -13,6 +13,7 @@ apikeys.py), and the FastAPI dependencies that guard every API route.
 from __future__ import annotations
 
 import ipaddress
+from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, Request, Response, Security
 from fastapi.security import APIKeyCookie, APIKeyHeader
@@ -112,7 +113,25 @@ def user_from_request(request: Request, db: Session) -> User | None:
     user = db.get(User, data.user_id)
     if user is None or not user.is_active or user.session_epoch != data.epoch:
         return None
+    # Before new_epoch, every profile's session number started at 0, so a
+    # sign-in kept from a removed profile fit the next one SQLite gave the same
+    # id. For those older profiles only, a sign-in from before the profile was
+    # made is turned away (to the whole second: one made in the same second
+    # can't be told apart). New profiles start at a random number and need no
+    # clock, so a server clock set back can't lock them out.
+    if user.session_epoch < OLD_EPOCHS and data.issued < _whole_seconds(user.created_at):
+        return None
     return user
+
+
+# Session numbers below this started at 0 (profiles made before new_epoch);
+# a random one is this low about once in four trillion.
+OLD_EPOCHS = 2**20
+
+
+def _whole_seconds(when: datetime) -> int:
+    # SQLite gives the time back without its zone: it is always UTC.
+    return int((when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp())
 
 
 def signed_in_user(

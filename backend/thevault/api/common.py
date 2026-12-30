@@ -36,6 +36,7 @@ def user_out(u: User) -> dict:
         "is_admin": u.is_admin,
         "is_active": u.is_active,
         "server_games_mine": u.counts_server_games,
+        "pick_together": u.picks_together,
         "requestarr_name": u.requestarr_name,
         "must_change_password": u.must_change_password,
         "language": u.language,

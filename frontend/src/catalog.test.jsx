@@ -874,6 +874,25 @@ describe('Owned and wanted', () => {
     expect(screen.getByRole('heading', { name: 'Change my password' })).toBeInTheDocument();
   });
 
+  it('turns picking games together on, off to start, and says what it gives away', async () => {
+    let on = false;
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': () => reply(200, { setup_needed: false, user: { ...kid, pick_together: on } }),
+      'PUT /api/me/pick-together': (init) => {
+        on = JSON.parse(init.body).on;
+        return reply(200, { pick_together: on });
+      },
+    });
+    renderAt('/account');
+    const user = userEvent.setup();
+    const box = await screen.findByRole('checkbox', { name: 'Others here can pick games with you' });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(/they could then work out which games you own or have finished/)).toBeInTheDocument();
+    await user.click(box);
+    await waitFor(() => expect(box).toBeChecked());
+    expect(JSON.parse(fetchMock.mock.calls.find(([u]) => u === '/api/me/pick-together')[1].body)).toEqual({ on: true });
+  });
+
   it('is in the menus', async () => {
     mockFetch(signedIn);
     renderAt('/');

@@ -38,8 +38,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Automatic runs (push, tags, the weekly one) happen only in the public
+# repository, so the private copy's Actions minutes aren't used up. Started by
+# hand (workflow_dispatch), every job runs anywhere. Each job carries the same
+# `if:`; a job that needs `image` is skipped with it.
 jobs:
   gitleaks:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: No secrets in the history (gitleaks)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -57,6 +62,7 @@ jobs:
             git /repo --redact --verbose --exit-code 1 --log-opts="--all"
 
   semgrep:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: Code patterns (Semgrep)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -75,6 +81,7 @@ jobs:
               --config p/dockerfile --config p/github-actions
 
   image:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: Build the image to check
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -97,6 +104,7 @@ jobs:
           overwrite: true
 
   trivy:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: Known problems in the image (Trivy)
     needs: image
     runs-on: ubuntu-24.04
@@ -114,6 +122,7 @@ jobs:
               --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress
 
   routes:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: Who each route answers (signed out, member, admin)
     needs: image
     runs-on: ubuntu-24.04
@@ -134,6 +143,7 @@ jobs:
         run: docker logs vault 2>&1 | tail -200
 
   schemathesis:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: Odd input to every route (Schemathesis)
     needs: image
     runs-on: ubuntu-24.04
@@ -176,6 +186,7 @@ jobs:
         run: docker logs vault 2>&1 | tail -300
 
   zap:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: OWASP ZAP baseline
     needs: image
     runs-on: ubuntu-24.04
@@ -212,6 +223,7 @@ jobs:
           if-no-files-found: ignore
 
   browser:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: Journeys in a browser, with axe (Playwright)
     needs: image
     runs-on: ubuntu-24.04
@@ -248,6 +260,7 @@ jobs:
         run: docker logs vault 2>&1 | tail -200
 
   lighthouse:
+    if: github.repository == 'mrjustinstudio/vault' || github.event_name == 'workflow_dispatch'
     name: Lighthouse (accessibility, best practices, speed)
     needs: image
     runs-on: ubuntu-24.04

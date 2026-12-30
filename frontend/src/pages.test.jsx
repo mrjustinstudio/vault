@@ -88,6 +88,20 @@ describe('Settings', () => {
     expect(screen.getByText('The Vault 0.1.0')).toBeInTheDocument();
   });
 
+  it('goes h1 then h2, with no heading level skipped (axe heading-order)', async () => {
+    mockFetch(pages);
+    renderAt('/settings');
+    await screen.findByLabelText('North America');
+    const main = screen.getByRole('main');
+    const levels = within(main)
+      .getAllByRole('heading')
+      .map((h) => Number(h.tagName.slice(1)));
+    expect(levels[0]).toBe(1);
+    expect(levels[1]).toBe(2);
+    levels.slice(1).forEach((level, i) => expect(level).toBeLessThanOrEqual(levels[i] + 1));
+    expect(main.querySelector('#appearance').tagName).toBe('H2');
+  });
+
   it('asks before leaving with changes not saved, and saves with Ctrl+S', async () => {
     const fetchMock = mockFetch({ ...pages, 'PUT /api/settings': (init) => reply(200, JSON.parse(init.body)) });
     renderAt('/settings');
@@ -682,6 +696,70 @@ describe('What should we play?', () => {
     expect(screen.queryByRole('region', { name: 'Picked for you' })).not.toBeInTheDocument();
     expect(screen.getByText(/Nothing you have matches those choices/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pick for me' })).toBeDisabled();
+  });
+
+  it('says where the switch is when nobody else picks together', async () => {
+    mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/play/people': { pick_together: false, people: [] },
+      'GET /api/play/choices?have=ours': { genres: [], moods: [] },
+      'GET /api/play': { total: 0, offset: 0, limit: 50, unknown: {}, games: [] },
+    });
+    renderAt('/play');
+    expect(await screen.findByText(/Nobody else here has turned on picking together yet/)).toBeInTheDocument();
+    const main = screen.getByRole('main');
+    expect(within(main).getByRole('link', { name: 'My account' })).toHaveAttribute('href', '/account');
+    expect(screen.queryByRole('group', { name: "Who's playing" })).not.toBeInTheDocument();
+  });
+
+  it('lets at most 10 others pick together, as the server allows', async () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({ id: i + 2, name: `P${String(i).padStart(2, '0')}` }));
+    mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/play/people': { pick_together: true, people: many },
+    });
+    renderAt('/play');
+    const user = userEvent.setup();
+    const who = await screen.findByRole('group', { name: "Who's playing" });
+    for (const p of many.slice(0, 10)) await user.click(within(who).getByRole('button', { name: p.name }));
+    expect(within(who).getByRole('button', { name: 'P10' })).toBeDisabled();
+    expect(within(who).getByRole('button', { name: 'P00' })).toBeEnabled();
+    expect(screen.getByText('Up to 10 people can pick with you at once.')).toBeInTheDocument();
+  });
+
+  it('picks together, and takes off someone who stopped', async () => {
+    const zelda = game('zelda', 'The Legend of Zelda');
+    let samOn = true;
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/play/people': () => reply(200, { pick_together: true, people: samOn ? [{ id: 2, name: 'Sam' }] : [] }),
+      'GET /api/play/choices?have=ours': { genres: [], moods: [] },
+      'GET /api/play/choices?have=ours&with=2': { genres: [], moods: [] },
+      'GET /api/play': { total: 1, offset: 0, limit: 50, unknown: {}, games: [zelda] },
+      'GET /api/play?with=2': { total: 1, offset: 0, limit: 50, unknown: {}, games: [zelda] },
+      'GET /api/play/pick?with=2': () =>
+        samOn ? reply(200, { total: 1, unknown: {}, again: false, game: zelda }) : reply(404, { detail: 'No such person to pick with.' }),
+    });
+    renderAt('/play');
+    const user = userEvent.setup();
+    const who = await screen.findByRole('group', { name: "Who's playing" });
+    expect(within(who).getByRole('button', { name: 'Only me' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(within(who).getByRole('button', { name: 'Sam' }));
+    expect(within(who).getByRole('button', { name: 'Sam' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/play?with=2')).toBe(true));
+    expect(screen.getByRole('button', { name: 'On our shelves' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Leave out games any of us finished')).toBeChecked();
+
+    // Sam turns it off while this page is open: the next pick takes Sam off.
+    samOn = false;
+    await user.click(screen.getByRole('button', { name: 'Pick for me' }));
+    expect(await screen.findByText('Someone stopped picking together, so they were taken off.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sam' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'On my shelf' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('forgets the genre when what to pick from changes', async () => {

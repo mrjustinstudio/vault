@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { api } from '../api.js';
+import { ApiError, api } from '../api.js';
 import { formatNumber } from '../format.js';
 import { N, t, tp } from '../i18n.js';
 import { OwnTags, Tag } from './GameList.jsx';
@@ -12,8 +12,9 @@ import { PlayIcon } from '../icons.jsx';
 
 // What should we play? Choose how many are playing, a mood or a genre, and
 // what to pick from; then "Pick for me" draws one game at a time, or the
-// list below shows every match, best score first. Only your own marks and
-// play status are used (api/play.py).
+// list below shows every match, best score first. Your own marks and play
+// status are used, and those of anyone picked under Who's playing: only
+// people who turned on picking together on My account can be (api/play.py).
 
 const PLAYERS = [
   ['any', N('Any')],
@@ -36,6 +37,7 @@ const HAVE = [
   ['mine', N('On my shelf')],
   ['all', N('Everything')],
 ];
+const HAVE_TOGETHER = HAVE.map(([id, name]) => [id, id === 'mine' ? N('On our shelves') : name]);
 
 function playQuery(ask, extra = {}) {
   const p = new URLSearchParams();
@@ -45,6 +47,7 @@ function playQuery(ask, extra = {}) {
   if (ask.genre) p.append('genre', ask.genre);
   if (ask.have !== 'ours') p.set('have', ask.have);
   if (!ask.hideFinished) p.set('finished', 'show');
+  for (const id of ask.with) p.append('with', String(id));
   for (const [k, v] of Object.entries(extra)) {
     for (const one of [].concat(v)) p.append(k, String(one));
   }
@@ -82,6 +85,54 @@ function Choice({ label, options, value, onChange }) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+// The server takes at most this many others (MAX_WITH in api/play.py).
+const MAX_WITH = 10;
+
+// Who's playing: you, and anyone here who turned on picking together.
+function WhoIsPlaying({ people, chosen, onChange }) {
+  if (!people) return null;
+  if (people.people.length === 0) {
+    return (
+      <div className="space-y-1.5">
+        <p className="text-sm text-muted">{t("Who's playing")}</p>
+        <p className="text-sm text-muted">
+          {t('Nobody else here has turned on picking together yet. Each person turns it on in')}{' '}
+          <Link to="/account" className="underline underline-offset-2 hover:decoration-2">
+            {t('My account')}
+          </Link>
+          {t(', under Picking games together.')}
+        </p>
+      </div>
+    );
+  }
+  const full = chosen.length >= MAX_WITH;
+  const toggle = (id) => onChange(chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id]);
+  return (
+    <div role="group" aria-label={t("Who's playing")} className="space-y-1.5">
+      <p className="text-sm text-muted">{t("Who's playing")}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" aria-pressed={chosen.length === 0} className={pressed(chosen.length === 0)} onClick={() => onChange([])}>
+          {t('Only me')}
+        </button>
+        {people.people.map((person) => (
+          <button
+            key={person.id}
+            type="button"
+            aria-pressed={chosen.includes(person.id)}
+            className={pressed(chosen.includes(person.id))}
+            disabled={full && !chosen.includes(person.id)}
+            onClick={() => toggle(person.id)}
+          >
+            {person.name}
+          </button>
+        ))}
+      </div>
+      {chosen.length > 0 && <p className="text-xs text-muted">{t("Their shelves count too, and so do the games they've finished.")}</p>}
+      {full && <p className="text-xs text-muted">{t('Up to {n} people can pick with you at once.', { n: MAX_WITH })}</p>}
     </div>
   );
 }
@@ -142,7 +193,9 @@ function Picked({ pick, busy, onAnother }) {
 
 export default function Play() {
   const [view, setView] = useGameView();
-  const [ask, setAsk] = useState({ players: 'any', coop: false, mood: '', genre: '', have: 'ours', hideFinished: true });
+  const [ask, setAsk] = useState({ players: 'any', coop: false, mood: '', genre: '', have: 'ours', hideFinished: true, with: [] });
+  const [people, setPeople] = useState(null);
+  const [notice, setNotice] = useState(null);
   const [genres, setGenres] = useState([]);
   const [page, setPage] = useState(null);
   const [error, setError] = useState(null);
@@ -156,26 +209,61 @@ export default function Play() {
     setPick(null);
     setSeen([]);
     setError(null);
+    setNotice(null);
   };
+
+  // Who can be picked with. Asked again when a pick says someone isn't
+  // there any more (they turned picking together off): they are taken off.
+  const loadPeople = (problem = null) =>
+    api('/play/people')
+      .then((d) => {
+        setPeople(d);
+        if (!problem) return;
+        const still = new Set(d.people.map((p) => p.id));
+        const left = ask.with.filter((id) => still.has(id));
+        if (left.length === ask.with.length) {
+          // Everyone is still there: show the answer rather than wait.
+          setError(problem.message);
+          return;
+        }
+        set({ with: left });
+        setNotice(t('Someone stopped picking together, so they were taken off.'));
+      })
+      .catch(() => {
+        setPeople(null);
+        if (problem) setError(problem.message);
+      });
+  const gone = (err) => err instanceof ApiError && err.status === 404 && ask.with.length > 0;
+
+  useEffect(() => {
+    loadPeople();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let live = true;
-    api(`/play/choices?have=${ask.have}`)
+    const who = ask.with.map((id) => `&with=${id}`).join('');
+    api(`/play/choices?have=${ask.have}${who}`)
       .then((d) => live && setGenres(d.genres))
       .catch(() => live && setGenres([]));
     return () => {
       live = false;
     };
-  }, [ask.have]);
+  }, [ask.have, ask.with]);
 
   useEffect(() => {
     let live = true;
     api(`/play${key}`)
       .then((d) => live && setPage({ ...d, key }))
-      .catch((err) => live && setError(err.message));
+      .catch((err) => {
+        if (!live) return;
+        if (gone(err)) loadPeople(err);
+        else setError(err.message);
+      });
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   const pickOne = async () => {
@@ -190,7 +278,8 @@ export default function Play() {
         setSeen((s) => (d.again ? [id] : [...s, id]));
       }
     } catch (err) {
-      setError(err.message);
+      if (gone(err)) loadPeople(err);
+      else setError(err.message);
     } finally {
       setPicking(false);
     }
@@ -202,7 +291,8 @@ export default function Play() {
       const d = await api(`/play${playQuery(ask, { offset: page.games.length })}`);
       setPage((p) => ({ ...p, games: [...p.games, ...d.games] }));
     } catch (err) {
-      setError(err.message);
+      if (gone(err)) loadPeople(err);
+      else setError(err.message);
     } finally {
       setMore(false);
     }
@@ -219,6 +309,7 @@ export default function Play() {
       </div>
 
       <div className="card space-y-4">
+        <WhoIsPlaying people={people} chosen={ask.with} onChange={(who) => set({ with: who, genre: '' })} />
         <Choice label={t('How many are playing')} options={PLAYERS} value={ask.players} onChange={(players) => set({ players })} />
         {ask.players !== 'one' && (
           <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -243,16 +334,21 @@ export default function Play() {
             ))}
           </select>
         </div>
-        <Choice label={t('Pick from')} options={HAVE} value={ask.have} onChange={(have) => set({ have, genre: '' })} />
+        <Choice label={t('Pick from')} options={ask.with.length ? HAVE_TOGETHER : HAVE} value={ask.have} onChange={(have) => set({ have, genre: '' })} />
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" className="size-5" checked={ask.hideFinished} onChange={(e) => set({ hideFinished: e.target.checked })} />
-          {t('Leave out games I finished')}
+          {ask.with.length ? t('Leave out games any of us finished') : t('Leave out games I finished')}
         </label>
         <button type="button" className="btn" onClick={pickOne} disabled={picking || (loaded && page.total === 0)}>
           {t('Pick for me')}
         </button>
       </div>
 
+      {notice && (
+        <p role="status" className="text-sm text-muted">
+          {notice}
+        </p>
+      )}
       <Picked pick={pick} busy={picking} onAnother={pickOne} />
 
       {error && (

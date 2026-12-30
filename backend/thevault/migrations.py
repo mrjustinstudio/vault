@@ -499,6 +499,14 @@ def _filters_and_forms(con: sqlite3.Connection) -> None:
         con.execute(sql)
 
 
+def _pick_together(con: sqlite3.Connection) -> None:
+    # Each person's picking-together switch; empty until they choose, which
+    # follows models.PICK_TOGETHER_DEFAULT (off).
+    have = {row[1] for row in con.execute('PRAGMA table_info("users")')}
+    if "pick_together" not in have:
+        con.execute('ALTER TABLE "users" ADD COLUMN "pick_together" BOOLEAN')
+
+
 # (number, what it does, the step). Append only.
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "the tables of The Vault 0.9.0", _baseline),
@@ -507,6 +515,7 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (4, "related games from IGDB", _igdb_related),
     (5, "each person's language and the events list", _language_and_events),
     (6, "game filters, and owning a game on the shelf or as a file", _filters_and_forms),
+    (7, "picking games together, each person's own switch", _pick_together),
 )
 LATEST = MIGRATIONS[-1][0]
 
