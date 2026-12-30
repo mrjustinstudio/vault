@@ -205,6 +205,28 @@ def test_headers_on_the_web_page_too(client):
     assert r.headers["X-Content-Type-Options"] == "nosniff"
     assert r.headers["X-Frame-Options"] == "DENY"
     assert r.headers["Referrer-Policy"] == "same-origin"
+    csp = r.headers["Content-Security-Policy"]
+    assert "unsafe-inline" not in csp and "unsafe-eval" not in csp and "frame-ancestors 'none'" in csp
+    policy = r.headers["Permissions-Policy"]
+    assert "camera=()" in policy and "microphone=()" in policy and "geolocation=()" in policy
+    assert r.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+    assert r.headers["Cross-Origin-Embedder-Policy"] == "require-corp"
+    assert r.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+
+
+def test_the_start_problem_page_allows_only_its_own_style():
+    import base64
+    import hashlib
+    import re
+
+    from thevault import problem_page
+    from thevault.migrations import StartProblem
+
+    html = problem_page.render(StartProblem("It was made by a newer version.", ["Update."]))
+    style = re.search(r"<style>(.*?)</style>", html, re.S).group(1)
+    digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    assert f"style-src 'sha256-{digest}'" in problem_page.CSP
+    assert "unsafe-inline" not in problem_page.CSP and "script-src" not in problem_page.CSP
 
 
 # --- Docker: root hands the data folder over, then becomes PUID:PGID ---

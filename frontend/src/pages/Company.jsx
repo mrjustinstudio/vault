@@ -35,9 +35,9 @@ export default function Company() {
 
       {co.consoles.length > 0 && (
         <section aria-labelledby="made">
-          <h3 id="made" className="mb-3 text-sm uppercase tracking-wider text-muted">
+          <h2 id="made" className="mb-3 text-sm uppercase tracking-wider text-muted">
             {t('Consoles')}
-          </h3>
+          </h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {co.consoles.map((c) => (
               <ConsoleCard key={c.slug} item={c} />
@@ -48,7 +48,7 @@ export default function Company() {
 
       {co.series.length > 0 && (
         <section aria-labelledby="series" className="card">
-          <h3 id="series" className="mb-2 font-medium">{t('Game series')}</h3>
+          <h2 id="series" className="mb-2 font-medium">{t('Game series')}</h2>
           <ul className="divide-y divide-line text-sm">
             {co.series.map((s, i) => (
               <li key={`${s.name}-${i}`} className="flex flex-wrap justify-between gap-2 py-2">

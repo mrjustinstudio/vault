@@ -133,6 +133,8 @@ def login(
     ok = verify_password(body.password, user.password_hash if user else None)
     if not ok or user is None or not user.is_active:
         _throttle(request).failed(ip)
+        # Reviewed: logs the address only, never the name or password typed.
+        # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
         log.warning("Wrong user name or password from %s", ip)
         raise HTTPException(status_code=401, detail=tr("Wrong user name or password."))
     _throttle(request).succeeded(ip)

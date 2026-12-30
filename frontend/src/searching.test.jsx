@@ -5,6 +5,10 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import App from './App.jsx';
 
+// Pages load when first opened (React.lazy in App.jsx). The clock here is a
+// fake one, so every page is loaded up front, and opening one is then at once.
+import.meta.glob('./pages/*.jsx', { eager: true });
+
 // What a search shows while it works. The clock is a fake one, and each
 // answer arrives when the test gives it.
 

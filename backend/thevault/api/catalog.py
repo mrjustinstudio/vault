@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi import Path as PathParam
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -174,7 +176,11 @@ def get_console(slug: str, _: User = Depends(current_user), db: Session = Depend
 
 
 @router.get("/years/{year}")
-def get_year(year: int, _: User = Depends(current_user), db: Session = Depends(get_session)) -> dict:
+def get_year(
+    year: Annotated[int, PathParam(ge=1, le=9999)],
+    _: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> dict:
     if not EARLIEST_YEAR <= year <= this_year() + 1:
         raise HTTPException(status_code=404, detail=tr("No such year."))
     consoles = _all_consoles(db)

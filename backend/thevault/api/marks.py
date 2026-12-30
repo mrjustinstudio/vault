@@ -31,6 +31,7 @@ from ..db import get_session
 from ..models import FORMS, MARK_OWN, MARK_WANT, SERVER_OWNED, Console, Game, Mark, Play, ServerGame, User
 from ..services import requesting
 from ..words import tr
+from .bounds import Offset
 from .common import user_out
 from .covers import pictures_for
 
@@ -220,7 +221,7 @@ def set_play(
 def my_games(
     which: Literal["own", "want", "playing", "finished", "backlog", "dropped"] = Query("own", alias="list"),
     console: str | None = Query(None, max_length=64),
-    offset: int = Query(0, ge=0),
+    offset: Offset = 0,
     limit: int = Query(100, ge=1, le=MAX_PAGE),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),

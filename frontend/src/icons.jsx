@@ -11,6 +11,7 @@ import {
   ChartGantt,
   ChevronLeft,
   ChevronRight,
+  Dices,
   CircleAlert,
   Check,
   CircleCheck,
@@ -141,4 +142,7 @@ export function RestartIcon() {
 }
 export function CheckIcon() {
   return <Check {...SHARED} />;
+}
+export function PlayIcon() {
+  return <Dices {...SHARED} />;
 }

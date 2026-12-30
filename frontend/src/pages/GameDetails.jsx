@@ -100,9 +100,9 @@ export function IgdbAbout({ igdb, title }) {
     <>
       {(igdb.summary || igdb.storyline) && (
         <section className="card space-y-2" aria-labelledby="about-title">
-          <h3 id="about-title" className="font-medium">
+          <h2 id="about-title" className="font-medium">
             {t('About the game')}
-          </h3>
+          </h2>
           {igdb.summary && <p className="whitespace-pre-line text-sm leading-relaxed">{igdb.summary}</p>}
           {igdb.storyline && (
             <details className="text-sm">
@@ -116,9 +116,9 @@ export function IgdbAbout({ igdb, title }) {
 
       {shots.length > 0 && (
         <section className="space-y-2" aria-labelledby="shots-title">
-          <h3 id="shots-title" className="font-medium">
+          <h2 id="shots-title" className="font-medium">
             {t('Screenshots')}
-          </h3>
+          </h2>
           <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {shots.map((s, i) => (
               <li key={s.med}>
@@ -134,9 +134,9 @@ export function IgdbAbout({ igdb, title }) {
 
       {igdb.videos.length > 0 && (
         <section className="space-y-2" aria-labelledby="videos-title">
-          <h3 id="videos-title" className="font-medium">
+          <h2 id="videos-title" className="font-medium">
             {t('Trailers and videos')}
-          </h3>
+          </h2>
           <ul className="flex flex-wrap gap-2">
             {igdb.videos.map((v) => (
               <li key={v.url}>

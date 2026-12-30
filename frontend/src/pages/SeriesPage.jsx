@@ -12,7 +12,7 @@ import { OwnTags, Tag } from './GameList.jsx';
 function CompanyLink({ company }) {
   if (!company) return t('Not known');
   return (
-    <Link to={`/companies/${company.slug}`} className="text-copper hover:underline">
+    <Link to={`/companies/${company.slug}`} className="text-copper underline underline-offset-2 hover:decoration-2">
       {company.name}
     </Link>
   );
@@ -58,9 +58,9 @@ export default function SeriesPage() {
       </dl>
 
       <section className="space-y-3" aria-labelledby="series-games">
-        <h3 id="series-games" className="text-lg font-semibold">
+        <h2 id="series-games" className="text-lg font-semibold">
           {t('Games')}
-        </h3>
+        </h2>
         <p className="text-sm text-muted">
           {s.games_total === 0
             ? t('No game has “{name}” in its title yet.', { name: s.name })
@@ -74,11 +74,11 @@ export default function SeriesPage() {
         </p>
         {s.consoles.map((group) => (
           <div key={group.console.slug} className="space-y-1">
-            <h4 className="text-sm font-medium">
+            <h3 className="text-sm font-medium">
               <Link to={`/consoles/${group.console.slug}`} className="tap hover:text-copper">
                 {group.console.name}
               </Link>
-            </h4>
+            </h3>
             <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
               {group.games.map((g) => (
                 <li key={g.slug}>

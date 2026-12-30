@@ -20,6 +20,7 @@ from ..db import get_session
 from ..models import ApiKey, User
 from ..services import events
 from ..words import tr
+from .bounds import IdPath
 
 log = logging.getLogger(__name__)
 
@@ -66,13 +67,15 @@ def make_key(
     row, key = apikeys.make(db, admin, name)
     events.record(db, "key.add", by=admin, target=name)
     db.commit()
+    # Reviewed: logs two row numbers, never the key.
+    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
     log.info("API key %s made by profile %s", row.id, admin.id)
     return {**_out(row, admin), "key": key}
 
 
 @router.delete("/{key_id}", status_code=204)
 def revoke_key(
-    key_id: int, admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)
+    key_id: IdPath, admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)
 ) -> None:
     row = db.get(ApiKey, key_id)
     if row is None:
@@ -80,4 +83,6 @@ def revoke_key(
     db.delete(row)
     events.record(db, "key.remove", by=admin, target=row.name)
     db.commit()
+    # Reviewed: logs two row numbers, never the key.
+    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
     log.info("API key %s revoked by profile %s", key_id, admin.id)

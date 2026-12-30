@@ -24,6 +24,7 @@ from ..services import igdb
 from ..sources.datfiles import buckets, sort_title
 from ..text import name_key
 from ..words import tr
+from .bounds import Offset
 from .covers import covers, pictures_for
 from .marks import PlayStatus, owned_clause, ownership, play_clause, wanted_clause
 
@@ -314,7 +315,7 @@ def list_games(
     unlicensed: bool = False,
     show: Literal["all", "mine", "missing", "wanted"] = "all",
     play: PlayStatus | None = None,
-    offset: int = Query(0, ge=0),
+    offset: Offset = 0,
     limit: int = Query(100, ge=1, le=MAX_PAGE),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),

@@ -122,9 +122,9 @@ export default function Tasks({ pollMs = 3000 }) {
 
   return (
     <section className="card" aria-labelledby="tasks-title">
-      <h3 id="tasks-title" className="sr-only">
+      <h2 id="tasks-title" className="sr-only">
         {t('Scheduled tasks')}
-      </h3>
+      </h2>
       {/* On a phone each task is a block of lines; wider, a table. */}
       <table className="block w-full text-left text-sm md:table">
         <thead className="hidden text-muted md:table-header-group">

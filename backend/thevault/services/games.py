@@ -61,7 +61,10 @@ def lists_dir() -> Path | None:
 
 def fingerprint(folder: Path) -> str:
     """Changes whenever a list file is added, removed or replaced."""
-    h = hashlib.sha1()
+    # Reviewed: a change detector, not security. Changing the hash would
+    # change saved values and make every start reload the lists once.
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+    h = hashlib.sha1(usedforsecurity=False)
     for path in sorted(folder.rglob("*")):
         if path.suffix.lower() in datfiles.SUFFIXES and path.is_file():
             st = path.stat()

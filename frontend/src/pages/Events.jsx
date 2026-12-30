@@ -73,7 +73,7 @@ export default function Events() {
   return (
     <div className="card">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h3 className="mr-auto font-medium">{t('Events')}</h3>
+        <h2 className="mr-auto font-medium">{t('Events')}</h2>
         <select className="field w-auto" aria-label={t('Show')} value={area} onChange={(e) => setArea(e.target.value)}>
           {AREAS.map(([value, label]) => (
             <option key={value} value={value}>{t(label)}</option>

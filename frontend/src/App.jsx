@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { N, browserLanguage, currentLanguage, setLanguage, t, tp, useLanguage } from './i18n.js';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { api } from './api.js';
@@ -14,6 +14,7 @@ import {
   HomeIcon,
   MenuIcon,
   MyGamesIcon,
+  PlayIcon,
   UsersIcon,
   SearchIcon,
   SettingsIcon,
@@ -26,36 +27,44 @@ import Setup from './pages/Setup.jsx';
 import Login from './pages/Login.jsx';
 import ChangePassword from './pages/ChangePassword.jsx';
 import Home from './pages/Home.jsx';
-import More from './pages/More.jsx';
-import Users from './pages/Users.jsx';
-import Logs from './pages/Logs.jsx';
-import Events from './pages/Events.jsx';
-import System from './pages/System.jsx';
-import Tasks from './pages/Tasks.jsx';
-import Updates from './pages/Updates.jsx';
-import Settings, { GeneralSettings } from './pages/Settings.jsx';
-import Connections from './pages/Connections.jsx';
-import DataCard from './pages/DataCard.jsx';
-import Timeline from './pages/Timeline.jsx';
-import Consoles from './pages/Consoles.jsx';
-import ConsolePage from './pages/ConsolePage.jsx';
-import GamePage from './pages/GamePage.jsx';
-import Search from './pages/Search.jsx';
-import MyGames from './pages/MyGames.jsx';
-import Import from './pages/Import.jsx';
-import Account from './pages/Account.jsx';
-import SeriesPage from './pages/SeriesPage.jsx';
-import Year from './pages/Year.jsx';
-import Company from './pages/Company.jsx';
-import Credits from './pages/Credits.jsx';
-import Privacy from './pages/Privacy.jsx';
-import NotFound from './pages/NotFound.jsx';
-import Backups from './pages/Backups.jsx';
-import Status from './pages/Status.jsx';
-import ApiKeys from './pages/ApiKeys.jsx';
 import UpdateBanner from './UpdateBanner.jsx';
 import { ConnectionBanner, ErrorCard, Loading, NotAllowed, ToastProvider } from './states.jsx';
 import { UserContext } from './user.js';
+import { lazyPage } from './lazyPage.js';
+import PageLoadProblem from './PageLoadProblem.jsx';
+
+// Each page's code loads when the page is first opened, so the first visit
+// downloads only the app's frame and that page. The sign-in pages and Home
+// come with the frame: they're what opens first.
+const More = lazyPage(() => import('./pages/More.jsx'));
+const Users = lazyPage(() => import('./pages/Users.jsx'));
+const Logs = lazyPage(() => import('./pages/Logs.jsx'));
+const Events = lazyPage(() => import('./pages/Events.jsx'));
+const System = lazyPage(() => import('./pages/System.jsx'));
+const Tasks = lazyPage(() => import('./pages/Tasks.jsx'));
+const Updates = lazyPage(() => import('./pages/Updates.jsx'));
+const Settings = lazyPage(() => import('./pages/Settings.jsx'));
+const GeneralSettings = lazyPage(() => import('./pages/Settings.jsx').then((m) => ({ default: m.GeneralSettings })));
+const Connections = lazyPage(() => import('./pages/Connections.jsx'));
+const DataCard = lazyPage(() => import('./pages/DataCard.jsx'));
+const Timeline = lazyPage(() => import('./pages/Timeline.jsx'));
+const Consoles = lazyPage(() => import('./pages/Consoles.jsx'));
+const ConsolePage = lazyPage(() => import('./pages/ConsolePage.jsx'));
+const GamePage = lazyPage(() => import('./pages/GamePage.jsx'));
+const Search = lazyPage(() => import('./pages/Search.jsx'));
+const MyGames = lazyPage(() => import('./pages/MyGames.jsx'));
+const Play = lazyPage(() => import('./pages/Play.jsx'));
+const Import = lazyPage(() => import('./pages/Import.jsx'));
+const Account = lazyPage(() => import('./pages/Account.jsx'));
+const SeriesPage = lazyPage(() => import('./pages/SeriesPage.jsx'));
+const Year = lazyPage(() => import('./pages/Year.jsx'));
+const Company = lazyPage(() => import('./pages/Company.jsx'));
+const Credits = lazyPage(() => import('./pages/Credits.jsx'));
+const Privacy = lazyPage(() => import('./pages/Privacy.jsx'));
+const NotFound = lazyPage(() => import('./pages/NotFound.jsx'));
+const Backups = lazyPage(() => import('./pages/Backups.jsx'));
+const Status = lazyPage(() => import('./pages/Status.jsx'));
+const ApiKeys = lazyPage(() => import('./pages/ApiKeys.jsx'));
 
 function Wordmark() {
   return (
@@ -66,19 +75,21 @@ function Wordmark() {
   );
 }
 
+// Sign-in, setup and the first password: one main area with the page's
+// title as its h1, like every other page.
 function Shell({ title, children }) {
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <main className="flex min-h-screen items-center justify-center px-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex justify-center">
           <Wordmark />
         </div>
         <div className="card">
-          <h2 className="mb-4 text-lg font-medium">{title}</h2>
+          <h1 className="mb-4 text-lg font-medium">{title}</h1>
           {children}
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -92,6 +103,7 @@ function menuLinks(user, badge = 0) {
     { to: '/consoles', label: t('Consoles'), Icon: ConsolesIcon },
     { to: '/search', label: t('Search'), Icon: SearchIcon },
     { to: '/mine', label: t('My games'), Icon: MyGamesIcon },
+    { to: '/play', label: t('What should we play?'), Icon: PlayIcon },
     { to: '/account', label: t('My account'), Icon: AccountIcon },
   ];
   const admin = user.is_admin
@@ -550,60 +562,65 @@ function VaultApp() {
 
         <main className="mx-auto max-w-5xl px-4 pb-16 pt-6">
           {user.is_admin && <UpdateBanner />}
-          <Routes>
-            <Route path="/" element={<Home user={user} />} />
-            <Route path="/more" element={<More user={user} />} />
-            <Route path="/timeline" element={<Timeline />} />
-            <Route path="/consoles" element={<Consoles />} />
-            <Route path="/consoles/:slug" element={<ConsolePage />} />
-            <Route path="/consoles/:slug/games/:game" element={<GamePage />} />
-            <Route path="/search" element={<Search />} />
-            <Route path="/series/:slug" element={<SeriesPage />} />
-            <Route path="/years/:year" element={<Year />} />
-            <Route path="/companies/:slug" element={<Company />} />
-            <Route
-              path="/account"
-              element={<Account user={user} onDone={refresh} themeChoice={themeChoice} onThemeChoice={chooseTheme} />}
-            />
-            <Route path="/mine" element={<MyGames />} />
-            <Route path="/import" element={<Import />} />
-            <Route path="/credits" element={<Credits />} />
-            <Route path="/privacy" element={<Privacy />} />
-            {user.is_admin && <Route path="/users" element={<Users me={user} />} />}
-            {user.is_admin && (
-              <Route path="/settings" element={<Settings />}>
-                <Route index element={<Navigate to="general" replace />} />
+          <PageLoadProblem where={location.pathname}>
+            <Suspense fallback={<Loading />}>
+              <Routes>
+                <Route path="/" element={<Home user={user} />} />
+                <Route path="/more" element={<More user={user} />} />
+                <Route path="/timeline" element={<Timeline />} />
+                <Route path="/consoles" element={<Consoles />} />
+                <Route path="/consoles/:slug" element={<ConsolePage />} />
+                <Route path="/consoles/:slug/games/:game" element={<GamePage />} />
+                <Route path="/search" element={<Search />} />
+                <Route path="/series/:slug" element={<SeriesPage />} />
+                <Route path="/years/:year" element={<Year />} />
+                <Route path="/companies/:slug" element={<Company />} />
                 <Route
-                  path="general"
-                  element={<GeneralSettings themeChoice={themeChoice} onThemeChoice={chooseTheme} />}
+                  path="/account"
+                  element={<Account user={user} onDone={refresh} themeChoice={themeChoice} onThemeChoice={chooseTheme} />}
                 />
-                <Route path="connections" element={<Connections />} />
-                <Route path="data" element={<DataCard />} />
-                <Route path="api" element={<ApiKeys />} />
-              </Route>
-            )}
-            {user.is_admin && (
-              <Route path="/system" element={<System />}>
-                <Route index element={<Navigate to="status" replace />} />
-                <Route path="status" element={<Status />} />
-                <Route path="tasks" element={<Tasks />} />
-                <Route path="backup" element={<Backups />} />
-                <Route path="updates" element={<Updates />} />
-                <Route path="events" element={<Events />} />
-                <Route path="logs" element={<Logs />} />
-              </Route>
-            )}
-            {/* Where these pages used to be. */}
-            {user.is_admin && <Route path="/settings/backups" element={<Navigate to="/system/backup" replace />} />}
-            {user.is_admin && <Route path="/settings/status" element={<Navigate to="/system/status" replace />} />}
-            {user.is_admin && <Route path="/logs" element={<Navigate to="/system/logs" replace />} />}
-            {/* Admin pages a member opens say so, rather than "not found". */}
-            {!user.is_admin && <Route path="/users" element={<NotAllowed what={t('Users')} />} />}
-            {!user.is_admin && <Route path="/settings/*" element={<NotAllowed what={t('Settings')} />} />}
-            {!user.is_admin && <Route path="/system/*" element={<NotAllowed what={t('System')} />} />}
-            {!user.is_admin && <Route path="/logs" element={<NotAllowed what={t('Logs')} />} />}
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+                <Route path="/mine" element={<MyGames />} />
+                <Route path="/play" element={<Play />} />
+                <Route path="/import" element={<Import />} />
+                <Route path="/credits" element={<Credits />} />
+                <Route path="/privacy" element={<Privacy />} />
+                {user.is_admin && <Route path="/users" element={<Users me={user} />} />}
+                {user.is_admin && (
+                  <Route path="/settings" element={<Settings />}>
+                    <Route index element={<Navigate to="general" replace />} />
+                    <Route
+                      path="general"
+                      element={<GeneralSettings themeChoice={themeChoice} onThemeChoice={chooseTheme} />}
+                    />
+                    <Route path="connections" element={<Connections />} />
+                    <Route path="data" element={<DataCard />} />
+                    <Route path="api" element={<ApiKeys />} />
+                  </Route>
+                )}
+                {user.is_admin && (
+                  <Route path="/system" element={<System />}>
+                    <Route index element={<Navigate to="status" replace />} />
+                    <Route path="status" element={<Status />} />
+                    <Route path="tasks" element={<Tasks />} />
+                    <Route path="backup" element={<Backups />} />
+                    <Route path="updates" element={<Updates />} />
+                    <Route path="events" element={<Events />} />
+                    <Route path="logs" element={<Logs />} />
+                  </Route>
+                )}
+                {/* Where these pages used to be. */}
+                {user.is_admin && <Route path="/settings/backups" element={<Navigate to="/system/backup" replace />} />}
+                {user.is_admin && <Route path="/settings/status" element={<Navigate to="/system/status" replace />} />}
+                {user.is_admin && <Route path="/logs" element={<Navigate to="/system/logs" replace />} />}
+                {/* Admin pages a member opens say so, rather than "not found". */}
+                {!user.is_admin && <Route path="/users" element={<NotAllowed what={t('Users')} />} />}
+                {!user.is_admin && <Route path="/settings/*" element={<NotAllowed what={t('Settings')} />} />}
+                {!user.is_admin && <Route path="/system/*" element={<NotAllowed what={t('System')} />} />}
+                {!user.is_admin && <Route path="/logs" element={<NotAllowed what={t('Logs')} />} />}
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Suspense>
+          </PageLoadProblem>
         </main>
       </div>
       {shortcuts && <Shortcuts onClose={closeShortcuts} />}

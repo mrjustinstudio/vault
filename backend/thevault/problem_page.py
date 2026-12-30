@@ -6,6 +6,8 @@ what the problem itself says: anyone who can reach the server sees it."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
 from html import escape
 
 from . import __version__
@@ -34,6 +36,15 @@ li { margin-bottom: 8px; }
 .quiet { color: var(--quiet); font-size: 14px; margin: 0; }
 a { color: var(--accent); }
 """
+
+
+# The main CSP allows no inline styles, so this page sends its own, which
+# allows exactly this one style block by its hash.
+_HASH = base64.b64encode(hashlib.sha256(_STYLE.encode()).digest()).decode()
+CSP = (
+    f"default-src 'none'; style-src 'sha256-{_HASH}'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
 
 
 def render(problem: StartProblem) -> str:

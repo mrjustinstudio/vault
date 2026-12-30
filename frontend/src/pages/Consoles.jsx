@@ -20,9 +20,9 @@ export default function Consoles() {
       {data.consoles.length === 0 && <NoGameData what="list of consoles" />}
       {generations.map((g) => (
         <section key={g} aria-labelledby={`gen-${g}`}>
-          <h3 id={`gen-${g}`} className="mb-3 text-sm uppercase tracking-wider text-muted">
+          <h2 id={`gen-${g}`} className="mb-3 text-sm uppercase tracking-wider text-muted">
             {generationName(g)}
-          </h3>
+          </h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {data.consoles
               .filter((c) => c.generation === g)

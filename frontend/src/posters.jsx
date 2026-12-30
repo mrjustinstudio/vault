@@ -53,7 +53,7 @@ function cornerTag(g) {
   return null;
 }
 
-function Poster({ src, title }) {
+export function Poster({ src, title }) {
   const [failed, setFailed] = useState(false);
   const box = 'aspect-[3/4] w-full rounded-sm border border-line bg-raised';
   if (!src || failed) {

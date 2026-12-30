@@ -156,9 +156,9 @@ function ServiceCard({ service, conn, onSaved }) {
   return (
     <section className="card space-y-3" aria-labelledby={titleId}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={titleId} className="font-medium">
+        <h2 id={titleId} className="font-medium">
           {service.name}
-        </h3>
+        </h2>
         {!editing && (
           <div className="flex flex-wrap gap-2">
             <button ref={focus.edit} type="button" className="btn-quiet" aria-label={t('Edit {name}', { name: service.name })} onClick={open}>
@@ -270,9 +270,9 @@ function ContactCard({ contact, onSaved }) {
   return (
     <section className="card space-y-3" aria-labelledby="conn-contact">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="conn-contact" className="font-medium">
+        <h2 id="conn-contact" className="font-medium">
           {t('Contact for Wikimedia')}
-        </h3>
+        </h2>
         {!editing && (
           <div className="flex flex-wrap gap-2">
             <button ref={focus.edit} type="button" className="btn-quiet" aria-label={t('Edit the contact for Wikimedia')}

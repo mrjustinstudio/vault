@@ -22,9 +22,9 @@ function NewKey({ made, onDone }) {
   };
   return (
     <section className="space-y-2 rounded-md border border-copper p-4" aria-labelledby="new-key">
-      <h4 id="new-key" className="font-medium">
+      <h3 id="new-key" className="font-medium">
         {t('The key for {name}', { name: made.name })}
-      </h4>
+      </h3>
       <p className="text-sm">{t('This is the only time The Vault shows it. Copy it now and keep it private.')}</p>
       <label htmlFor="new-key-value" className="sr-only">
         {t('The new key')}
@@ -122,9 +122,9 @@ export default function ApiKeys() {
   return (
     <div className="space-y-4">
       <section className="card space-y-3" aria-labelledby="api-title">
-        <h3 id="api-title" className="font-medium">
+        <h2 id="api-title" className="font-medium">
           {t('API keys')}
-        </h3>
+        </h2>
         <p className="text-sm text-muted">
           {t(
             "Scripts and dashboards can use The Vault's API with a key sent as the {header} header. A key acts as the admin who made it, but it can't make or revoke keys, change passwords, or upload and restore backups. {link}",
@@ -155,9 +155,9 @@ export default function ApiKeys() {
       </section>
 
       <section className="card" aria-labelledby="keys-title">
-        <h3 id="keys-title" className="font-medium">
+        <h2 id="keys-title" className="font-medium">
           {t('Keys in use')}
-        </h3>
+        </h2>
         {keys === null && !error && (
           <div className="mt-2">
             <Loading shape="rows" count={2} />

@@ -87,14 +87,14 @@ export default function Credits() {
       </div>
 
       <section aria-labelledby="sources" className="space-y-3">
-        <h3 id="sources" className="text-sm uppercase tracking-wider text-muted">
+        <h2 id="sources" className="text-sm uppercase tracking-wider text-muted">
           {t('Where the facts come from')}
-        </h3>
+        </h2>
         <ul className="grid gap-3 md:grid-cols-2">
           {sources(data.counts).map((s) => (
             <li key={s.name} className="card space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h4 className="font-medium">{s.name}</h4>
+                <h3 className="font-medium">{s.name}</h3>
                 {s.here && <span className="text-xs text-muted">{t('On this server: {count}', { count: s.here })}</span>}
               </div>
               <p className="text-sm">{s.gives}</p>
@@ -114,9 +114,9 @@ export default function Credits() {
       </section>
 
       <section aria-labelledby="photos" className="card">
-        <h3 id="photos" className="mb-3 font-medium">
+        <h2 id="photos" className="mb-3 font-medium">
           {t('Photo and logo credits')}
-        </h3>
+        </h2>
         {data.photos.length === 0 ? (
           <p className="text-sm text-muted">{t('No photos or logos have been saved on this server yet.')}</p>
         ) : (
@@ -145,9 +145,9 @@ export default function Credits() {
       </section>
 
       <section aria-labelledby="software" className="card space-y-2">
-        <h3 id="software" className="font-medium">
+        <h2 id="software" className="font-medium">
           {t('The Vault itself')}
-        </h3>
+        </h2>
         <p className="text-sm">
           {t('Free software under the GNU General Public License, version 3 or later. The source code, the license and the notices for the libraries it uses are at {repo}.', {
             repo: <OutLink href={REPO}>github.com/mrjustinstudio/vault</OutLink>,
@@ -162,7 +162,7 @@ export default function Credits() {
         <p className="text-sm">
           {t('What this server keeps about people, and who it asks: {page}.', {
             page: (
-              <Link to="/privacy" className="text-copper hover:underline">
+              <Link to="/privacy" className="text-copper underline underline-offset-2 hover:decoration-2">
                 {t('Your data')}
               </Link>
             ),

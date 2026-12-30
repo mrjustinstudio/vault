@@ -7,6 +7,11 @@
 //   node lighthouse.mjs   (needs VAULT_URL, VAULT_ADMIN_COOKIE, VAULT_MEMBER_COOKIE)
 //
 // The scores go in the job's summary; what pulled a score down is printed.
+//
+// Speed on the slow-phone settings moves from run to run (the copy's own
+// start-up work shares the runner's processors), so each phone page runs
+// three times and the run with the middle speed score counts, as
+// Lighthouse's own guide advises. Desktop runs once.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -39,30 +44,45 @@ function strip(file) {
   return report;
 }
 
+function run(preset, path, cookie, file) {
+  const args = [
+    `${base}${path}`,
+    '--output=json',
+    `--output-path=${file}`,
+    '--quiet',
+    '--only-categories=performance,accessibility,best-practices',
+    '--chrome-flags=--headless=new --no-sandbox',
+  ];
+  if (preset === 'desktop') args.push('--preset=desktop');
+  if (cookie) {
+    fs.writeFileSync(headers, JSON.stringify({ Cookie: `vault_session=${cookie}` }));
+    args.push(`--extra-headers=${headers}`);
+  }
+  try {
+    execFileSync(`${here}node_modules/.bin/lighthouse`, args, { stdio: 'inherit' });
+  } finally {
+    fs.rmSync(headers, { force: true });
+  }
+  return strip(file);
+}
+
+const RUNS = { phone: 3, desktop: 1 };
 const rows = [];
 const problems = [];
 for (const preset of ['phone', 'desktop']) {
   for (const [name, path, cookie] of PAGES) {
     const file = `${out}${preset}-${rows.length}.json`;
-    const args = [
-      `${base}${path}`,
-      '--output=json',
-      `--output-path=${file}`,
-      '--quiet',
-      '--only-categories=performance,accessibility,best-practices',
-      '--chrome-flags=--headless=new --no-sandbox',
-    ];
-    if (preset === 'desktop') args.push('--preset=desktop');
-    if (cookie) {
-      fs.writeFileSync(headers, JSON.stringify({ Cookie: `vault_session=${cookie}` }));
-      args.push(`--extra-headers=${headers}`);
+    const runs = [];
+    for (let i = 1; i <= RUNS[preset]; i += 1) {
+      const each = RUNS[preset] === 1 ? file : `${out}${preset}-${rows.length}-run${i}.json`;
+      runs.push({ each, report: run(preset, path, cookie, each) });
     }
-    let report;
-    try {
-      execFileSync(`${here}node_modules/.bin/lighthouse`, args, { stdio: 'inherit' });
-    } finally {
-      fs.rmSync(headers, { force: true });
-      report = strip(file);
+    // The middle run by speed; its report is the one kept.
+    runs.sort((a, b) => (a.report.categories.performance?.score ?? 0) - (b.report.categories.performance?.score ?? 0));
+    const { each: kept, report } = runs[Math.floor(runs.length / 2)];
+    if (kept !== file) {
+      fs.renameSync(kept, file);
+      for (const r of runs) fs.rmSync(r.each, { force: true });
     }
     const score = (id) => report.categories[id]?.score ?? 0;
     rows.push([preset, name, ...Object.keys(NEED).map((id) => Math.round(score(id) * 100))]);

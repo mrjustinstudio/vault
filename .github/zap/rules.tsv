@@ -6,3 +6,4 @@
 10109	INFO	(Modern Web Application: a note that the site is a JavaScript app)
 10096	INFO	(Timestamp Disclosure: numbers inside the built JavaScript that look like times)
 10027	INFO	(Suspicious Comments: words such as select or debug inside the built JavaScript; read the report when it changes)
+2	INFO	(Private IP disclosure: the only private address in the pages is 192.168.1.10, the made-up example in the Connections address boxes.)

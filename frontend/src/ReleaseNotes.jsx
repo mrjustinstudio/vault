@@ -30,9 +30,9 @@ export default function ReleaseNotes({ markdown }) {
       {blocks.map((b, i) => {
         if (b.kind === 'heading') {
           return (
-            <h4 key={i} className="pt-1 font-medium">
+            <h3 key={i} className="pt-1 font-medium">
               <Inline text={b.text} />
-            </h4>
+            </h3>
           );
         }
         if (b.kind === 'list') {

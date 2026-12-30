@@ -148,9 +148,9 @@ export default function Status() {
     <div className="space-y-4">
       <section className="card space-y-2" aria-labelledby="checks-title">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 id="checks-title" className="font-medium">
+          <h2 id="checks-title" className="font-medium">
             {t('Checks')}
-          </h3>
+          </h2>
           <button type="button" className="btn-quiet" onClick={load}>
             {t('Check again')}
           </button>
@@ -166,9 +166,9 @@ export default function Status() {
       </section>
 
       <section className="card" aria-labelledby="server-title">
-        <h3 id="server-title" className="font-medium">
+        <h2 id="server-title" className="font-medium">
           {t('This server')}
-        </h3>
+        </h2>
         <dl className="mt-2 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
           <div>
             <dt className="text-muted">{t('Version')}</dt>
@@ -230,30 +230,30 @@ export default function Status() {
       </section>
 
       <section className="card space-y-2" aria-labelledby="more-title">
-        <h3 id="more-title" className="font-medium">
+        <h2 id="more-title" className="font-medium">
           {t('More info')}
-        </h3>
+        </h2>
         <ul className="space-y-1 text-sm">
           <li>
-            <a href={WEBSITE} target="_blank" rel="noopener noreferrer" className="tap text-copper underline-offset-2 hover:underline">
+            <a href={WEBSITE} target="_blank" rel="noopener noreferrer" className="tap text-copper underline underline-offset-2 hover:decoration-2">
               thevaultdb.app
             </a>
             <span className="text-muted">: {t("The Vault's website, with what's new")}</span>
           </li>
           <li>
-            <a href={GUIDE} target="_blank" rel="noopener noreferrer" className="tap text-copper underline-offset-2 hover:underline">
+            <a href={GUIDE} target="_blank" rel="noopener noreferrer" className="tap text-copper underline underline-offset-2 hover:decoration-2">
               {t('Guides')}
             </a>
             <span className="text-muted">: {t('install, setup, backups and help')}</span>
           </li>
           <li>
-            <a href={SOURCE} target="_blank" rel="noopener noreferrer" className="tap text-copper underline-offset-2 hover:underline">
+            <a href={SOURCE} target="_blank" rel="noopener noreferrer" className="tap text-copper underline underline-offset-2 hover:decoration-2">
               {t('Source code')}
             </a>
             <span className="text-muted">: {t('free and open source under the GPL')}</span>
           </li>
           <li>
-            <a href={`${SOURCE}/issues`} target="_blank" rel="noopener noreferrer" className="tap text-copper underline-offset-2 hover:underline">
+            <a href={`${SOURCE}/issues`} target="_blank" rel="noopener noreferrer" className="tap text-copper underline underline-offset-2 hover:decoration-2">
               {t('Report a problem')}
             </a>
             <span className="text-muted">: {t('on GitHub')}</span>

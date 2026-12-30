@@ -32,6 +32,7 @@ PLAIN = {
     "search",
     "account",
     "mine",
+    "play",
     "import",
     "credits",
     "privacy",

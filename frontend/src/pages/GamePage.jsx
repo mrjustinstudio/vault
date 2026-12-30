@@ -244,12 +244,12 @@ function RelatedGames({ groups }) {
   const covers = groups.some((grp) => grp.games.some((x) => x.cover));
   return (
     <section className="space-y-4" aria-labelledby="related-title">
-      <h3 id="related-title" className="font-medium">
+      <h2 id="related-title" className="font-medium">
         {t('Related games')}
-      </h3>
+      </h2>
       {groups.map((grp) => (
         <div key={grp.kind} className="space-y-2">
-          <h4 className="shelfmark">{RELATED[grp.kind] || grp.kind}</h4>
+          <h3 className="shelfmark">{RELATED[grp.kind] || grp.kind}</h3>
           <ul className="grid gap-2 sm:grid-cols-2" aria-label={RELATED[grp.kind] || grp.kind}>
             {grp.games.map((x) => (
               <li key={`${x.console.slug}/${x.slug}`}>
@@ -363,9 +363,9 @@ export default function GamePage() {
       )}
 
       <section className="space-y-2" aria-labelledby="versions-title">
-        <h3 id="versions-title" className="font-medium">
+        <h2 id="versions-title" className="font-medium">
           {t('Versions ({n})', { n: formatNumber(g.versions.length) })}
-        </h3>
+        </h2>
         <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
           {g.versions.map((v, i) => (
             <li key={i} className="space-y-1 px-4 py-3">

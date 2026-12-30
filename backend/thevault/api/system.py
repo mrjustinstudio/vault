@@ -24,6 +24,7 @@ from ..services import diagnostics as diagnostics_service
 from ..services import events, runner, updates
 from ..services import status as status_service
 from ..words import tr
+from .bounds import DB_MAX
 
 router = APIRouter(prefix="/system", tags=["system"])
 log = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ def get_logs(
     _: User = Depends(require_admin),
     level: str | None = Query(None, description="Minimum level: DEBUG, INFO, WARNING, ERROR"),
     q: str | None = Query(None, max_length=200, description="Text to look for"),
-    before_id: int | None = Query(None, ge=1, description="Only lines older than this id"),
+    before_id: int | None = Query(None, ge=1, le=DB_MAX, description="Only lines older than this id"),
     limit: int = Query(200, ge=1, le=1000),
 ) -> dict:
     if level and not logbuffer.level_number(level):
@@ -111,7 +112,7 @@ def get_logs(
 
 @router.get("/events")
 def list_events(
-    before: int | None = Query(None, ge=1),
+    before: int | None = Query(None, ge=1, le=DB_MAX),
     area: str | None = Query(None, pattern=r"^[a-z]{2,20}$"),
     limit: int = Query(50, ge=1, le=200),
     _: User = Depends(require_admin),

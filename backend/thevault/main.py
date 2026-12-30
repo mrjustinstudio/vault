@@ -14,6 +14,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from starlette.middleware.gzip import GZipMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from . import __version__, logbuffer, migrations, problem_page, setup_code, urlbase, web_pages, words
@@ -29,10 +30,12 @@ from .api import imports as imports_api
 from .api import marks as marks_api
 from .api import me as me_api
 from .api import pictures as pictures_api
+from .api import play as play_api
 from .api import search as search_api
 from .api import settings as settings_api
 from .api import system as system_api
 from .api import users as users_api
+from .api.bounds import DB_MAX
 from .api.common import username_key
 from .auth import current_user, require_admin, require_signed_in_admin, wide_proxy_ranges
 from .config import settings
@@ -48,10 +51,46 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 # Everything the pages load comes from this server: pictures from other
 # sites are fetched and saved here first, so nothing outside is needed.
+# No inline scripts or styles either: React sets styles through the DOM,
+# which a CSP allows, and the start-problem page sends its own CSP.
 CSP = (
-    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; "
     "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; "
     "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+# Browser features no page here uses are off. Copying to the clipboard (an
+# API key, the Status report) and full screen are only for this site.
+# Only names browsers know: an unknown one is logged as a console error.
+PERMISSIONS_POLICY = ", ".join(
+    [
+        *(
+            f"{name}=()"
+            for name in (
+                "accelerometer",
+                "autoplay",
+                "bluetooth",
+                "camera",
+                "display-capture",
+                "encrypted-media",
+                "geolocation",
+                "gyroscope",
+                "hid",
+                "idle-detection",
+                "magnetometer",
+                "microphone",
+                "midi",
+                "payment",
+                "picture-in-picture",
+                "publickey-credentials-get",
+                "screen-wake-lock",
+                "serial",
+                "usb",
+                "xr-spatial-tracking",
+            )
+        ),
+        "clipboard-write=(self)",
+        "fullscreen=(self)",
+    ]
 )
 
 
@@ -105,6 +144,25 @@ def _needs_admin(dependant) -> bool:
     return any(d.call in ADMIN_GUARDS or _needs_admin(d) for d in dependant.dependencies)
 
 
+def _whole_number_bounds(node) -> None:
+    """Body bounds reach the API description as floats, and DB_MAX as a
+    float rounds up past what SQLite holds, so a checker would send a number
+    the API refuses. Integer bounds are written back as whole numbers, at most
+    DB_MAX; the check itself always used the exact number."""
+    if isinstance(node, list):
+        for item in node:
+            _whole_number_bounds(item)
+        return
+    if not isinstance(node, dict):
+        return
+    if node.get("type") == "integer":
+        for key in ("minimum", "maximum"):
+            if isinstance(node.get(key), float):
+                node[key] = max(-DB_MAX, min(DB_MAX, int(node[key])))
+    for value in node.values():
+        _whole_number_bounds(value)
+
+
 def _mark_admin_only(app: FastAPI) -> None:
     """Mark each operation only admins may use as x-admin-only in the API
     description, worked out from the route's own guards, so it can't drift.
@@ -121,6 +179,7 @@ def _mark_admin_only(app: FastAPI) -> None:
                 if isinstance(route, APIRoute) and route.include_in_schema and _needs_admin(route.dependant):
                     for method in set(ctx.methods or ()) - {"HEAD", "OPTIONS"}:
                         schema["paths"][ctx.path_format][method.lower()]["x-admin-only"] = True
+            _whole_number_bounds(schema)
         return schema
 
     app.openapi = openapi
@@ -167,7 +226,11 @@ def create_app() -> FastAPI:
                 {"detail": f"{problem.title}. Open The Vault's address in a browser to see what to do."},
                 status_code=503,
             )
-        return HTMLResponse(problem_page.render(problem), status_code=503)
+        return HTMLResponse(
+            problem_page.render(problem),
+            status_code=503,
+            headers={"Content-Security-Policy": problem_page.CSP},
+        )
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -176,6 +239,12 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("Content-Security-Policy", CSP)
+        response.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
+        # Everything comes from this server, so the page can be kept apart
+        # from other sites' windows and refuse their files.
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Cross-Origin-Embedder-Policy", "require-corp")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
         if urlbase.route_path(request.scope).startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
@@ -188,6 +257,7 @@ def create_app() -> FastAPI:
         credits_api,
         catalog_api,
         games_api,
+        play_api,
         search_api,
         marks_api,
         data_api,
@@ -215,6 +285,7 @@ def create_app() -> FastAPI:
         return RedirectResponse(urlbase.link("/openapi.json"))
 
     _mount_web_ui(app)
+    app.add_middleware(_WebFilesGZip)
     # Replies come in the language the page asked for (Accept-Language).
     app.add_middleware(words.RequestLanguage)
     # Last, so it's the outermost: everything inside sees the sub-path.
@@ -236,6 +307,34 @@ def _page(index: Path) -> str:
     return html
 
 
+class _WebFilesGZip:
+    """Compresses the web pages and their scripts and styles (the main script
+    shrinks to about a third), for a browser that asks for it. API answers are
+    left alone, so a key or cookie is never compressed beside text a visitor
+    chose; pictures are already compressed and Starlette skips them."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1024)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and not urlbase.route_path(scope).startswith("/api/"):
+            await self.gzip(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
+class _CachedAssets(StaticFiles):
+    """The built scripts and styles have their content's fingerprint in
+    their names, so a browser may keep each one for a year: a new version has
+    new names."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 def _mount_web_ui(app: FastAPI) -> None:
     """Serve the built React app, with every non-API path falling back to
     index.html so the browser's router handles it."""
@@ -244,7 +343,7 @@ def _mount_web_ui(app: FastAPI) -> None:
         return
     assets = STATIC_DIR / "assets"
     if assets.is_dir():
-        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+        app.mount("/assets", _CachedAssets(directory=assets), name="assets")
     root = STATIC_DIR.resolve()
 
     @app.get("/{path:path}", include_in_schema=False)

@@ -170,9 +170,9 @@ export default function Timeline() {
       )}
       {undated.length > 0 && (
         <section className="card text-sm" aria-labelledby="no-launch-date">
-          <h3 id="no-launch-date" className="font-medium">
+          <h2 id="no-launch-date" className="font-medium">
             {t('No launch date yet')}
-          </h3>
+          </h2>
           {/* Buttons, not a line of text, so each name is easy to tap on a phone. */}
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {undated.map((c) => (

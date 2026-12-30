@@ -27,8 +27,9 @@ def test_a_newer_database_shows_a_plain_page_and_is_left_alone(app):
             assert "text/html" in r.headers["content-type"]
             assert "This database is from a newer version of The Vault" in r.text
             assert f"only knows up to schema {migrations.LATEST}" in r.text
-            # The same headers as every page; nothing about the server's folders.
-            assert "default-src 'self'" in r.headers["content-security-policy"]
+            # Its own CSP: nothing but its one style block; nothing about the server's folders.
+            assert r.headers["content-security-policy"].startswith("default-src 'none'; style-src 'sha256-")
+            assert r.headers["x-frame-options"] == "DENY"
             assert str(settings.data_dir) not in r.text
 
         health = c.get("/api/system/health")

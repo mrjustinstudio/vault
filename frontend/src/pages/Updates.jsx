@@ -17,7 +17,7 @@ function Release({ release }) {
   return (
     <li className="space-y-2 py-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h4 className="font-medium">The Vault {release.version.replace(/^v/, '')}</h4>
+        <h3 className="font-medium">The Vault {release.version.replace(/^v/, '')}</h3>
         {release.published_at && <span className="text-sm text-muted">{formatDay(release.published_at)}</span>}
         {release.running && (
           <span className="rounded-full bg-raised px-2 py-0.5 text-xs font-medium text-teal">{t("You're on this one")}</span>
@@ -91,9 +91,9 @@ export default function Updates() {
   return (
     <div className="space-y-4">
       <section className="card space-y-3" aria-labelledby="version-title">
-        <h3 id="version-title" className="font-medium">
+        <h2 id="version-title" className="font-medium">
           {t('This server runs The Vault {version}', { version: current })}
-        </h3>
+        </h2>
         {data.available && data.latest && (
           <div className="space-y-2 rounded-md border border-copper px-3 py-2 text-sm">
             <p className="font-medium">{t('The Vault {version} is out.', { version: data.latest.version.replace(/^v/, '') })}</p>
@@ -142,9 +142,9 @@ export default function Updates() {
       </section>
 
       <section className="card" aria-labelledby="history-title">
-        <h3 id="history-title" className="font-medium">
+        <h2 id="history-title" className="font-medium">
           {t('What changed in each version')}
-        </h3>
+        </h2>
         {data.releases.length === 0 ? (
           <p className="mt-2 text-sm text-muted">
             {data.enabled ? `${t('No change notes yet.')} ` : ''}

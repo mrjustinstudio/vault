@@ -31,9 +31,9 @@ function LogFiles() {
   if (!files || files.length === 0) return null;
   return (
     <section className="card space-y-2" aria-labelledby="log-files-title">
-      <h3 id="log-files-title" className="font-medium">
+      <h2 id="log-files-title" className="font-medium">
         {t('Log files')}
-      </h3>
+      </h2>
       <ul className="divide-y divide-line text-sm">
         {files.map((f) => (
           <li key={f.name} className="flex flex-wrap items-center justify-between gap-2 py-2">
@@ -90,7 +90,7 @@ export default function Logs() {
     <div className="space-y-4">
       <div className="card">
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h3 className="mr-auto font-medium">{t('Logs')}</h3>
+          <h2 className="mr-auto font-medium">{t('Logs')}</h2>
           <select className="field w-auto" aria-label={t('Level')} value={level} onChange={(e) => setLevel(e.target.value)}>
             {LEVELS.map((l) => (
               <option key={l} value={l}>{l ? t('{level} and up', { level: l }) : t('Everything')}</option>

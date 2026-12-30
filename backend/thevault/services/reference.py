@@ -146,7 +146,11 @@ def _picture(db: Session, http, info: commons.FileInfo, folder: Path, problems: 
         ext = EXTENSIONS.get(kind)
         if ext is None or len(r.content) > commons.MAX_BYTES:
             raise net.SourceError(f"not a usable picture ({kind or 'unknown type'})")
-        name = hashlib.sha1(info.file.encode()).hexdigest()[:16] + ext
+        # Reviewed: a short file name, not security. Changing the hash would
+        # rename every saved picture.
+        # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+        digest = hashlib.sha1(info.file.encode(), usedforsecurity=False)
+        name = digest.hexdigest()[:16] + ext
         folder.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(r.content)
         row.path, row.fetched_at = name, utcnow()

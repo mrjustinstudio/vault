@@ -191,6 +191,8 @@ jobs:
         run: bash .github/scripts/start_copy.sh
       - name: ZAP baseline, signed in as the admin
         # Any warning fails, apart from the notes .github/zap/rules.tsv lists.
+        # -j adds ZAP's browser crawler: the pages are drawn by JavaScript, so
+        # the plain crawler only ever finds the front page.
         run: |
           mkdir -p "$RUNNER_TEMP/zap"
           cp .github/zap/rules.tsv "$RUNNER_TEMP/zap/"
@@ -200,7 +202,7 @@ jobs:
             --env ZAP_AUTH_HEADER_VALUE="vault_session=$VAULT_ADMIN_COOKIE" \
             --env ZAP_AUTH_HEADER_SITE=127.0.0.1 \
             ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-            zap-baseline.py -t "$VAULT_URL/" -c rules.tsv -m 2 -r report.html
+            zap-baseline.py -t "$VAULT_URL/" -j -c rules.tsv -m 3 -r report.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -249,7 +251,7 @@ jobs:
     name: Lighthouse (accessibility, best practices, speed)
     needs: image
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

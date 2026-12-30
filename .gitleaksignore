@@ -1,0 +1,13 @@
+# gitleaks findings that were checked by hand (2026-12-30, quality.yml run 52713350466).
+# All seven are made-up values in tests: fake IGDB secrets and a fake
+# Arcadarr key that only ever reach the tests' own stand-ins. They
+# are in the public history, so each is listed by its exact fingerprint
+# (commit:file:rule:line). The test folders are not left out: anything new
+# there is still checked.
+f6b01f95af1791085f747507e70bc47a8b702c2e:backend/tests/test_diagnostics.py:generic-api-key:13
+d12c8c7fec0b1941ca2c90ab3703dd383182f644:backend/tests/fake_igdb.py:generic-api-key:13
+d12c8c7fec0b1941ca2c90ab3703dd383182f644:backend/tests/test_connections.py:generic-api-key:55
+d12c8c7fec0b1941ca2c90ab3703dd383182f644:backend/tests/test_igdb.py:generic-api-key:384
+d12c8c7fec0b1941ca2c90ab3703dd383182f644:backend/tests/test_igdb.py:generic-api-key:428
+d12c8c7fec0b1941ca2c90ab3703dd383182f644:frontend/src/pages.test.jsx:generic-api-key:390
+d12c8c7fec0b1941ca2c90ab3703dd383182f644:frontend/src/igdb.test.jsx:generic-api-key:207

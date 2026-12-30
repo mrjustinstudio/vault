@@ -17,6 +17,7 @@ from ..models import ROLE_ADMIN, User
 from ..passwords import hash_password, password_problem
 from ..services import events, requesting
 from ..words import tr
+from .bounds import IdPath
 from .common import clean_username, user_out, username_key
 
 log = logging.getLogger(__name__)
@@ -115,13 +116,16 @@ def _requestarr_link(name: str | None) -> tuple[str | None, str | None]:
 
 
 @router.get("/{user_id}")
-def get_user(user_id: int, _: User = Depends(require_admin), db: Session = Depends(get_session)) -> dict:
+def get_user(user_id: IdPath, _: User = Depends(require_admin), db: Session = Depends(get_session)) -> dict:
     return user_out(_get(db, user_id))
 
 
 @router.patch("/{user_id}")
 def update_user(
-    user_id: int, body: UserUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+    user_id: IdPath,
+    body: UserUpdate,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_session),
 ) -> dict:
     user = _get(db, user_id)
     fields = body.model_fields_set
@@ -157,7 +161,7 @@ def update_user(
 
 @router.post("/{user_id}/password")
 def reset_password(
-    user_id: int,
+    user_id: IdPath,
     body: PasswordReset,
     admin: User = Depends(require_signed_in_admin),
     db: Session = Depends(get_session),
@@ -173,13 +177,15 @@ def reset_password(
     user.session_epoch += 1
     events.record(db, "user.reset_password", by=admin, target_user=user)
     db.commit()
+    # Reviewed: logs two row numbers, never the password.
+    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
     log.info("Password of profile %s reset by profile %s", user.id, admin.id)
     return user_out(user)
 
 
 @router.delete("/{user_id}", status_code=204)
 def delete_user(
-    user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+    user_id: IdPath, admin: User = Depends(require_admin), db: Session = Depends(get_session)
 ) -> None:
     user = _get(db, user_id)
     if user.id == admin.id:

@@ -18,12 +18,35 @@ it's in beta (0.x), a minor version may change how things work.
   the IGDB details The Vault already has. They fill by themselves at the first start after the
   update (a few seconds), and again after each IGDB reading. What IGDB doesn't say stays unknown
   and is never counted as "no".
+- What should we play? (new page in the menu): choose how many are playing (just me, 2 or
+  more, 4 or more, together or not), a mood (relaxed, quick fun, funny, scary, a good story,
+  brainy) or a genre, and what to pick from (what we have, the server, my shelf, everything).
+  Games you finished are left out unless you say. Pick for me draws one game at a time, with
+  Another and Open; the list below shows every match, best first. The page says how many
+  games IGDB couldn't answer for, rather than guessing. Scores weigh how many people rated a
+  game, so one 100 from one critic can't come first. Only your own marks and play status are
+  used. New API: `GET /api/play`, `/api/play/pick` and `/api/play/choices`.
 - Database schema 6 (forward only; a backup is made first).
 - The API description (docs/openapi.json and `/openapi.json`) marks each operation only an
   admin may use as `x-admin-only`; it answers 403 to anyone else.
 - New quality checks on GitHub (`.github/workflows/quality.yml`): secrets in the history, code
   patterns, the image's parts, who each route answers, odd input to every route, OWASP ZAP,
   browser journeys with accessibility checks in light, dark and phone size, and Lighthouse.
+- From the quality checks' first run:
+  - A number too big for the database (in an address, a page number or a game id) is answered
+    422, never a server error. Every whole-number value in the API now has a lowest and a
+    highest value, and the API description says so.
+  - Stricter browser rules: no inline styles at all (the start-problem page allows only its own
+    style block), camera, microphone, location and other browser features turned off, and the
+    pages kept apart from other sites' windows and files.
+  - Faster on phones: the web files are sent compressed (the API's answers aren't), the built
+    scripts are kept by the browser for a year, and each page's code loads when it is first
+    opened. A tab still open from before an update reloads itself once to get the new
+    version, rather than going blank.
+  - Headings go in order on every page, the sign-in, setup and first-password pages have a
+    main area and a top heading, and links inside sentences are underlined.
+  - The image no longer has pip, nor the old setuptools inside it.
+  - GitHub Actions are pinned to exact versions.
 
 ## 0.10.0-beta.1 (2026-12-30): second public beta
 

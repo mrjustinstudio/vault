@@ -88,7 +88,7 @@ export default function Privacy() {
         <p className="text-sm">
           {t('On {page}, {export} gives you a file with all of the above about you, and {delete} removes it from this server.', {
             page: (
-              <Link to="/account" className="text-copper hover:underline">
+              <Link to="/account" className="text-copper underline underline-offset-2 hover:decoration-2">
                 {t('My account')}
               </Link>
             ),

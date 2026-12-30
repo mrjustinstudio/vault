@@ -46,7 +46,7 @@ export default function ConsolePage() {
         <dl className="card py-1">
           <Fact label={t('Made by')}>
             {c.maker.slug ? (
-              <Link to={`/companies/${c.maker.slug}`} className="text-copper hover:underline">
+              <Link to={`/companies/${c.maker.slug}`} className="text-copper underline underline-offset-2 hover:decoration-2">
                 {c.maker.name}
               </Link>
             ) : (
@@ -70,7 +70,7 @@ export default function ConsolePage() {
 
       {c.intro && (
         <section className="card space-y-2">
-          <h3 className="font-medium">{t('History')}</h3>
+          <h2 className="font-medium">{t('History')}</h2>
           <p className="text-sm leading-relaxed">{c.intro}</p>
           {c.wikipedia_url && (
             <p className="text-xs text-muted">
@@ -104,7 +104,7 @@ export default function ConsolePage() {
 
       {c.same_maker.length > 0 && (
         <section>
-          <h3 className="mb-2 text-sm uppercase tracking-wider text-muted">{t('More from {maker}', { maker: c.maker.name })}</h3>
+          <h2 className="mb-2 text-sm uppercase tracking-wider text-muted">{t('More from {maker}', { maker: c.maker.name })}</h2>
           <ul className="flex flex-wrap gap-2">
             {c.same_maker.map((x) => (
               <li key={x.slug}>

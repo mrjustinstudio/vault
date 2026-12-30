@@ -92,7 +92,7 @@ export default function MyGames() {
         <p className="text-sm text-muted">
           {t("Games in the server's library count as yours. You can change that on {page}.", {
             page: (
-              <Link to="/account" className="text-copper hover:underline">
+              <Link to="/account" className="text-copper underline underline-offset-2 hover:decoration-2">
                 {t('My account')}
               </Link>
             ),

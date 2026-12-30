@@ -113,6 +113,8 @@
             "title": "Form"
           },
           "game_id": {
+            "maximum": 9223372036854775807,
+            "minimum": 1,
             "title": "Game Id",
             "type": "integer"
           },
@@ -410,8 +412,8 @@
           "backup_keep": {
             "anyOf": [
               {
-                "maximum": 30.0,
-                "minimum": 1.0,
+                "maximum": 30,
+                "minimum": 1,
                 "type": "integer"
               },
               {
@@ -767,6 +769,8 @@
             "name": "key_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "title": "Key Id",
               "type": "integer"
             }
@@ -1777,6 +1781,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 1000000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -2421,6 +2426,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 1000000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -2770,6 +2776,8 @@
             "name": "picture_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "title": "Picture Id",
               "type": "integer"
             }
@@ -2806,6 +2814,403 @@
         "summary": "Get Picture",
         "tags": [
           "pictures"
+        ]
+      }
+    },
+    "/api/play": {
+      "get": {
+        "description": "The games that match, best score first. `unknown` says how many games\nthe players or mood choice couldn't judge: IGDB doesn't say for them.",
+        "operationId": "matches_api_play_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "players",
+            "required": false,
+            "schema": {
+              "default": "any",
+              "enum": [
+                "any",
+                "one",
+                "two",
+                "four"
+              ],
+              "title": "Players",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "coop",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Coop",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mood",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "relaxed",
+                    "scary",
+                    "funny",
+                    "quick",
+                    "story",
+                    "brainy"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mood"
+            }
+          },
+          {
+            "in": "query",
+            "name": "genre",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10,
+              "title": "Genre",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "console",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 20,
+              "title": "Console",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "have",
+            "required": false,
+            "schema": {
+              "default": "ours",
+              "enum": [
+                "ours",
+                "server",
+                "mine",
+                "all"
+              ],
+              "title": "Have",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "finished",
+            "required": false,
+            "schema": {
+              "default": "hide",
+              "enum": [
+                "hide",
+                "show"
+              ],
+              "title": "Finished",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Matches Api Play Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "summary": "Matches",
+        "tags": [
+          "play"
+        ]
+      }
+    },
+    "/api/play/choices": {
+      "get": {
+        "description": "The genres there are among the games to pick from, most games first,\nand the moods.",
+        "operationId": "choices_api_play_choices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "have",
+            "required": false,
+            "schema": {
+              "default": "ours",
+              "enum": [
+                "ours",
+                "server",
+                "mine",
+                "all"
+              ],
+              "title": "Have",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Choices Api Play Choices Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "summary": "Choices",
+        "tags": [
+          "play"
+        ]
+      }
+    },
+    "/api/play/pick": {
+      "get": {
+        "description": "One matching game at random. `seen` is \"console/game\" of the ones\nalready shown, so Another doesn't repeat them; when every match has been\nshown, it starts over.",
+        "operationId": "pick_api_play_pick_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "seen",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Seen",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "players",
+            "required": false,
+            "schema": {
+              "default": "any",
+              "enum": [
+                "any",
+                "one",
+                "two",
+                "four"
+              ],
+              "title": "Players",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "coop",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Coop",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mood",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "relaxed",
+                    "scary",
+                    "funny",
+                    "quick",
+                    "story",
+                    "brainy"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mood"
+            }
+          },
+          {
+            "in": "query",
+            "name": "genre",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10,
+              "title": "Genre",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "console",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 20,
+              "title": "Console",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "have",
+            "required": false,
+            "schema": {
+              "default": "ours",
+              "enum": [
+                "ours",
+                "server",
+                "mine",
+                "all"
+              ],
+              "title": "Have",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "finished",
+            "required": false,
+            "schema": {
+              "default": "hide",
+              "enum": [
+                "hide",
+                "show"
+              ],
+              "title": "Finished",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Pick Api Play Pick Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "summary": "Pick",
+        "tags": [
+          "play"
         ]
       }
     },
@@ -3074,6 +3479,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 9223372036854775807,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -3253,6 +3659,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 9223372036854775807,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -3688,6 +4095,8 @@
             "name": "user_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "title": "User Id",
               "type": "integer"
             }
@@ -3730,6 +4139,8 @@
             "name": "user_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "title": "User Id",
               "type": "integer"
             }
@@ -3781,6 +4192,8 @@
             "name": "user_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "title": "User Id",
               "type": "integer"
             }
@@ -3845,6 +4258,8 @@
             "name": "user_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
               "title": "User Id",
               "type": "integer"
             }
@@ -3908,6 +4323,8 @@
             "name": "year",
             "required": true,
             "schema": {
+              "maximum": 9999,
+              "minimum": 1,
               "title": "Year",
               "type": "integer"
             }

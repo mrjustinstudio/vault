@@ -164,9 +164,9 @@ export default function GameList({ slug, counts }) {
   return (
     <section className="space-y-3" aria-labelledby="games-title">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id="games-title" className="text-lg font-semibold">
+        <h2 id="games-title" className="text-lg font-semibold">
           {t('Games')}
-        </h3>
+        </h2>
         <p className="text-sm text-muted">
           {counts.unlicensed > 0
             ? t('{n} released, plus {unlicensed} unlicensed', { n: formatNumber(counts.all), unlicensed: formatNumber(counts.unlicensed) })

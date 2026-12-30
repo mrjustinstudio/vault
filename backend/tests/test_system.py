@@ -133,6 +133,7 @@ def test_unknown_pages_get_a_real_404(tmp_path, monkeypatch):
             "/system/updates",
             "/system/events",
             "/import",
+            "/play",
             "/consoles/",
         ):
             assert c.get(page).status_code == 200, page
@@ -160,3 +161,87 @@ def test_unknown_pages_get_a_real_404(tmp_path, monkeypatch):
         ]
         for page in gone:
             assert c.get(page).status_code == 404, page
+
+
+def test_every_plain_page_in_the_router_answers_200():
+    """A page added to the web app's router must be in web_pages.PLAIN too,
+    or the server answers it with 404 (What should we play? once did)."""
+    import re
+    from pathlib import Path
+
+    from thevault import web_pages
+
+    app_jsx = Path(__file__).resolve().parents[2] / "frontend" / "src" / "App.jsx"
+    paths = set(re.findall(r'path="/([^"]*)"', app_jsx.read_text(encoding="utf-8")))
+    plain = {p for p in paths if ":" not in p and "*" not in p}
+    assert {"mine", "play", "import"} <= plain
+    assert plain - web_pages.PLAIN == set()
+
+
+def test_web_files_are_compressed_and_assets_kept_but_api_answers_are_not(tmp_path, monkeypatch):
+    """quality.yml's Lighthouse run: the main script went out uncompressed."""
+    from fastapi.testclient import TestClient
+
+    from thevault import main
+
+    script = "export const words = '" + "the vault " * 2000 + "';\n"
+    (tmp_path / "index.html").write_text(
+        "<!doctype html><title>The Vault</title>" + " " * 2000, encoding="utf-8"
+    )
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "index-AbC123.js").write_bytes(script.encode())
+    monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
+    with TestClient(main.asgi_app(trusted_proxies=""), client=("192.168.1.5", 50000)) as c:
+        asked = {"Accept-Encoding": "gzip"}
+        js = c.get("/assets/index-AbC123.js", headers=asked)
+        assert js.status_code == 200 and js.headers["content-encoding"] == "gzip"
+        assert js.text == script  # the client unpacks it
+        assert js.headers["cache-control"] == "public, max-age=31536000, immutable"
+        page = c.get("/timeline", headers=asked)
+        assert page.headers.get("content-encoding") == "gzip"
+        assert "immutable" not in page.headers.get("cache-control", "")
+        # Nobody asked: nothing is compressed.
+        assert (
+            "content-encoding"
+            not in c.get("/assets/index-AbC123.js", headers={"Accept-Encoding": "identity"}).headers
+        )
+
+
+def test_api_answers_are_never_compressed():
+    import asyncio
+
+    from thevault.main import _WebFilesGZip
+
+    big = b'{"words": "' + b"x" * 5000 + b'"}'
+
+    async def inner(scope, receive, send):
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-type", b"application/json")],
+            }
+        )
+        await send({"type": "http.response.body", "body": big})
+
+    async def call(path):
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http",
+            "path": path,
+            "root_path": "",
+            "headers": [(b"accept-encoding", b"gzip")],
+            "method": "GET",
+        }
+        await _WebFilesGZip(inner)(scope, receive, send)
+        return dict(sent[0]["headers"])
+
+    assert b"content-encoding" not in asyncio.run(call("/api/consoles"))
+    assert asyncio.run(call("/openapi.json")).get(b"content-encoding") == b"gzip"

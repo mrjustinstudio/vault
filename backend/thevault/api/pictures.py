@@ -17,6 +17,7 @@ from ..services import igdb
 from ..services.reference import picture_dir
 from ..sources import http as net
 from ..words import tr
+from .bounds import IdPath
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ def get_igdb_picture(
 
 
 @router.get("/{picture_id}")
-def get_picture(picture_id: int, _: User = Depends(current_user), db: Session = Depends(get_session)):
+def get_picture(picture_id: IdPath, _: User = Depends(current_user), db: Session = Depends(get_session)):
     p = db.get(Picture, picture_id)
     folder = picture_dir().resolve()
     path = (folder / p.path).resolve() if p is not None and p.path else None

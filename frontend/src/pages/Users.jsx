@@ -33,7 +33,7 @@ function NewUser({ onMade }) {
 
   return (
     <form onSubmit={submit} className="card space-y-3">
-      <h3 className="font-medium">{t('New user')}</h3>
+      <h2 className="font-medium">{t('New user')}</h2>
       <p className="text-sm text-muted">
         {t('Everyone gets their own user, so what they mark as owned or wanted stays theirs.')}
       </p>
@@ -183,7 +183,7 @@ export default function Users({ me }) {
       <h1 className="text-2xl font-semibold">{t('Users')}</h1>
       <NewUser onMade={load} />
       <div className="card">
-        <h3 className="mb-2 font-medium">{t('Everyone')}</h3>
+        <h2 className="mb-2 font-medium">{t('Everyone')}</h2>
         {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
         {!users ? (
           <Loading shape="rows" />

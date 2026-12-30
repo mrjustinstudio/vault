@@ -49,7 +49,7 @@ function Language({ user, onDone }) {
       <p className="text-xs text-muted">
         {t('The Spanish, French, German and Portuguese (Brazil) words were translated by machine, so some may be off. Fixes are welcome: {guide}.', {
           guide: (
-            <a href={`${SOURCE}/blob/main/TRANSLATING.md`} className="text-copper hover:underline">{t('how to help translate')}</a>
+            <a href={`${SOURCE}/blob/main/TRANSLATING.md`} className="text-copper underline underline-offset-2 hover:decoration-2">{t('how to help translate')}</a>
           ),
         })}
       </p>
@@ -136,7 +136,7 @@ function YourData({ onDone }) {
       <p className="text-sm text-muted">
         {t('What this server keeps about you, and who it asks, is on {page}.', {
           page: (
-            <Link to="/privacy" className="text-copper hover:underline">
+            <Link to="/privacy" className="text-copper underline underline-offset-2 hover:decoration-2">
               {t('Your data')}
             </Link>
           ),

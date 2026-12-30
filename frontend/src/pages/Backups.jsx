@@ -31,9 +31,9 @@ function Counts({ counts }) {
 function RestoreAsk({ backup, busy, onRestore, onCancel }) {
   return (
     <div role="group" aria-labelledby="restore-ask" className="mt-3 space-y-3 rounded-md border border-danger p-4">
-      <h4 id="restore-ask" className="font-medium">
+      <h3 id="restore-ask" className="font-medium">
         {t('Restore the backup from {when}?', { when: when(backup.created_at) })}
-      </h4>
+      </h3>
       <ol className="list-decimal space-y-1 pl-5 text-sm">
         <li>{t('The Vault first makes a backup of how everything is now.')}</li>
         <li>{t('Then every user, mark, setting and key goes back to how the backup has them.')}</li>
@@ -126,9 +126,9 @@ function DailyForm({ data, onSaved }) {
   return (
     <form id="daily-backups-form" onSubmit={save} className="card space-y-3" aria-labelledby="daily-backups">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="daily-backups" className="font-medium">
+        <h2 id="daily-backups" className="font-medium">
           {t('Daily backups')}
-        </h3>
+        </h2>
         <SaveBar form="daily-backups-form" dirty={dirty} busy={busy} />
       </div>
       <label className="flex items-center gap-2 text-sm">
@@ -233,9 +233,9 @@ export default function Backups() {
   return (
     <div className="space-y-4">
       <section className="card space-y-3" aria-labelledby="backups-title">
-        <h3 id="backups-title" className="font-medium">
+        <h2 id="backups-title" className="font-medium">
           {t('Backups')}
-        </h3>
+        </h2>
         <p className="text-sm text-muted">
           {t(
             "A backup holds every user, mark, request link, setting and key, and the catalog of games. It leaves out each game's versions and the details and pictures from IGDB: after a restore, The Vault reads those again.",

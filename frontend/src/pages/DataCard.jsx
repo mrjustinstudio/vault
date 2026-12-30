@@ -47,9 +47,9 @@ function Loader({ source, state, title, children, totals, blocked, blockedAt, re
 
   return (
     <section className="card space-y-3" aria-labelledby={`data-${source}`}>
-      <h3 id={`data-${source}`} className="font-medium">
+      <h2 id={`data-${source}`} className="font-medium">
         {title}
-      </h3>
+      </h2>
       {children}
       <p className="text-sm">{totals}</p>
       {running && (
@@ -145,9 +145,9 @@ function IgdbPictures({ state, onChange }) {
 
   return (
     <section className="card space-y-3" aria-labelledby="data-igdb-pictures">
-      <h3 id="data-igdb-pictures" className="font-medium">
+      <h2 id="data-igdb-pictures" className="font-medium">
         {t('Pictures from IGDB')}
-      </h3>
+      </h2>
       <p className="text-sm text-muted">
         {t(
           "Covers (90×128 in lists, 264×374 on a game's page) and up to 6 screenshots per game (569×320, or 889×500 when one is opened). Each is downloaded from IGDB the first time a page shows it, then kept here. Trailers are links to YouTube.",
@@ -194,9 +194,9 @@ export function RequestarrCard({ set }) {
   };
   return (
     <section className="card space-y-3" aria-labelledby="data-requestarr">
-      <h3 id="data-requestarr" className="font-medium">
+      <h2 id="data-requestarr" className="font-medium">
         {t('Requests')}
-      </h3>
+      </h2>
       <p className="text-sm text-muted">
         {t(
           "“I want this” asks Requestarr for the game as that person, so Requestarr's approvals and limits apply. Link each user to their Requestarr profile on Users; until then they only keep a wishlist.",

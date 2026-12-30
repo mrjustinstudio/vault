@@ -26,6 +26,7 @@ from ..db import get_session
 from ..models import Mark, Play, User
 from ..services import backups, events, importing
 from ..words import tr
+from .bounds import IdField
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/me", tags=["me"])
@@ -116,7 +117,7 @@ async def preview_import(
 
 
 class ImportItem(BaseModel):
-    game_id: int
+    game_id: IdField
     mark: Literal["own", "want"] | None = None
     # For "own": the cartridge or disc, or a file; null when the file doesn't say.
     form: Literal["shelf", "file"] | None = None

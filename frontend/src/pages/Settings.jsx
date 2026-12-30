@@ -87,9 +87,9 @@ export function GeneralSettings({ themeChoice, onThemeChoice }) {
       <SaveBar form="general-settings" dirty={dirty} busy={busy} />
       {onThemeChoice && <ThemeChoice choice={themeChoice} onChange={onThemeChoice} />}
       <form id="general-settings" onSubmit={save} className="card space-y-3" aria-labelledby="first-region">
-        <h3 id="first-region" className="font-medium">
+        <h2 id="first-region" className="font-medium">
           {t('Region shown first')}
-        </h3>
+        </h2>
         <p className="text-sm text-muted">
           {t("A game's name and release date from this region come first; the others are listed under it.")}
         </p>
@@ -110,9 +110,9 @@ export function GeneralSettings({ themeChoice, onThemeChoice }) {
       </form>
       {about && (
         <section className="card" aria-labelledby="about-server">
-          <h3 id="about-server" className="font-medium">
+          <h2 id="about-server" className="font-medium">
             {t('About this server')}
-          </h3>
+          </h2>
           <p className="mt-2 text-sm text-muted">
             {about.app} {about.version}
           </p>

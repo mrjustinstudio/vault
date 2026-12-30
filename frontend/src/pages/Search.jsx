@@ -17,9 +17,9 @@ const NONE = { key: null, data: null, error: null };
 function Section({ id, title, children }) {
   return (
     <section aria-labelledby={id} className="space-y-2">
-      <h3 id={id} className="text-sm uppercase tracking-wider text-muted">
+      <h2 id={id} className="text-sm uppercase tracking-wider text-muted">
         {title}
-      </h3>
+      </h2>
       {children}
     </section>
   );

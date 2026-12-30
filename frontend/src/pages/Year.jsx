@@ -39,9 +39,9 @@ export default function Year() {
 
       {data.launched.length > 0 && (
         <section aria-labelledby="launched">
-          <h3 id="launched" className="mb-3 text-sm uppercase tracking-wider text-muted">
+          <h2 id="launched" className="mb-3 text-sm uppercase tracking-wider text-muted">
             {t('First launched in {year}', { year: y })}
-          </h3>
+          </h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {data.launched.map((c) => (
               <ConsoleCard key={c.slug} item={c} />
@@ -52,7 +52,7 @@ export default function Year() {
 
       {data.arrived.length > 0 && (
         <section aria-labelledby="arrived" className="card">
-          <h3 id="arrived" className="mb-2 font-medium">{t('Reached more of the world')}</h3>
+          <h2 id="arrived" className="mb-2 font-medium">{t('Reached more of the world')}</h2>
           <ul className="divide-y divide-line text-sm">
             {data.arrived.map((a) => (
               <li key={`${a.console.slug}-${a.region}`} className="flex flex-wrap justify-between gap-2 py-2">
@@ -75,18 +75,18 @@ export default function Year() {
 
       {data.ended.length > 0 && (
         <section aria-labelledby="ended">
-          <h3 id="ended" className="mb-2 text-sm uppercase tracking-wider text-muted">
+          <h2 id="ended" className="mb-2 text-sm uppercase tracking-wider text-muted">
             {t('Stopped in {year}', { year: y })}
-          </h3>
+          </h2>
           <ConsoleChips consoles={data.ended} />
         </section>
       )}
 
       {data.on_sale.length > 0 && (
         <section aria-labelledby="on-sale">
-          <h3 id="on-sale" className="mb-2 text-sm uppercase tracking-wider text-muted">
+          <h2 id="on-sale" className="mb-2 text-sm uppercase tracking-wider text-muted">
             {t('Also on sale')}
-          </h3>
+          </h2>
           <ConsoleChips consoles={data.on_sale} />
         </section>
       )}

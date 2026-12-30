@@ -632,3 +632,74 @@ describe('Not found', () => {
     expect(await screen.findByRole('heading', { name: 'Year not found' })).toBeInTheDocument();
   });
 });
+
+describe('What should we play?', () => {
+  const game = (slug, title, extra = {}) => ({
+    slug,
+    title,
+    variant: null,
+    console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' },
+    year: 1987,
+    score: 90,
+    genres: ['Adventure'],
+    themes: [],
+    cover: null,
+    poster: null,
+    owned: true,
+    mark: 'own',
+    ...extra,
+  });
+
+  it('lists matches, says what IGDB couldn’t judge, and picks one at a time', async () => {
+    const zelda = game('zelda', 'The Legend of Zelda');
+    const metroid = game('metroid', 'Metroid', { score: null });
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/play/choices?have=ours': { genres: [{ name: 'Adventure', games: 2 }], moods: [] },
+      'GET /api/play': { total: 2, offset: 0, limit: 50, unknown: {}, games: [zelda, metroid] },
+      'GET /api/play?players=two': { total: 0, offset: 0, limit: 50, unknown: { players: 2 }, games: [] },
+      'GET /api/play/pick': { total: 2, unknown: {}, again: false, game: zelda },
+      'GET /api/play/pick?seen=nes%2Fzelda': { total: 2, unknown: {}, again: false, game: metroid },
+    });
+    renderAt('/play');
+    expect(await screen.findByRole('heading', { name: 'What should we play?' })).toBeInTheDocument();
+    expect(await screen.findByText('2 games match, best first')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Adventure (2)' })).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Pick for me' }));
+    const picked = await screen.findByRole('region', { name: 'Picked for you' });
+    expect(within(picked).getByRole('heading', { name: 'The Legend of Zelda' })).toHaveFocus();
+    expect(within(picked).getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/consoles/nes/games/zelda');
+    await user.click(within(picked).getByRole('button', { name: 'Another' }));
+    expect(await within(picked).findByRole('heading', { name: 'Metroid' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => u === '/api/play/pick?seen=nes%2Fzelda')).toBe(true);
+
+    // A new choice clears the pick and says what IGDB couldn't answer for.
+    await user.click(screen.getByRole('button', { name: '2 or more' }));
+    expect(await screen.findByText("IGDB doesn't say how many can play 2 games, so they're left out.")).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Picked for you' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Nothing you have matches those choices/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pick for me' })).toBeDisabled();
+  });
+
+  it('forgets the genre when what to pick from changes', async () => {
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/play/choices?have=ours': { genres: [{ name: 'Shooter', games: 1 }], moods: [] },
+      'GET /api/play/choices?have=mine': { genres: [], moods: [] },
+      'GET /api/play': { total: 0, offset: 0, limit: 50, unknown: {}, games: [] },
+      'GET /api/play?genre=Shooter': { total: 0, offset: 0, limit: 50, unknown: {}, games: [] },
+      'GET /api/play?have=mine': { total: 0, offset: 0, limit: 50, unknown: {}, games: [] },
+    });
+    renderAt('/play');
+    const user = userEvent.setup();
+    await screen.findByRole('option', { name: 'Shooter (1)' });
+    await user.selectOptions(screen.getByLabelText('Genre'), 'Shooter');
+    await user.click(screen.getByRole('button', { name: 'On my shelf' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/play?have=mine')).toBe(true));
+    expect(screen.getByLabelText('Genre')).toHaveValue('');
+  });
+});

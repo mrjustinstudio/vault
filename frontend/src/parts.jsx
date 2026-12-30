@@ -48,7 +48,7 @@ export function NoGameData({ what = 'game data' }) {
 export function OutLink({ href, children }) {
   if (!/^https?:\/\//i.test(href || '')) return <span>{children}</span>;
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="text-copper underline-offset-2 hover:underline">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-copper underline underline-offset-2 hover:decoration-2">
       {children}
     </a>
   );
