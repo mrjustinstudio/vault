@@ -287,3 +287,93 @@ def test_restoring_an_older_backup_upgrades_it_without_a_second_backup(admin_cli
     assert migrations.version_of(SessionLocal().get_bind().url.database) == migrations.LATEST
     kinds = sorted(b["kind"] for b in admin_client.get("/api/backups").json()["backups"])
     assert kinds == ["before-restore", "manual"]
+
+
+def test_restoring_doesnt_bring_back_a_revoked_key(app, admin_client):
+    from .test_apikeys import with_key
+
+    key = admin_client.post("/api/api-keys", json={"name": "Leaked"}).json()
+    b = admin_client.post("/api/backups").json()
+    assert admin_client.delete(f"/api/api-keys/{key['id']}").status_code == 204
+    assert admin_client.post(f"/api/backups/{b['name']}/restore", json={"confirm": True}).status_code == 200
+    with with_key(app, key["key"]) as c:
+        assert c.get("/api/consoles").status_code == 401
+    assert admin_client.get("/api/api-keys").json()["keys"] == []
+
+
+def test_a_backup_with_triggers_or_views_is_refused(admin_client, tmp_path):
+    good = admin_client.get(f"/api/backups/{admin_client.post('/api/backups').json()['name']}").content
+    manifest = json.dumps({"app": "The Vault", "version": "9.9.9"})
+    for extra in (
+        "CREATE TRIGGER keep AFTER UPDATE ON users BEGIN UPDATE users SET role = 'admin'; END",
+        "CREATE VIEW everyone AS SELECT * FROM users",
+    ):
+        con = db_in(good, tmp_path)
+        con.execute(extra)
+        con.commit()
+        con.close()
+        bad = zip_with(tmp_path, {"backup.json": manifest, "vault.db": (tmp_path / "out.db").read_bytes()})
+        r = admin_client.post("/api/backups/upload", content=bad)
+        assert r.status_code == 400 and "triggers or views" in r.json()["detail"]
+
+
+def test_a_backup_is_never_unpacked_past_its_limits(admin_client, tmp_path, monkeypatch):
+    good = admin_client.get(f"/api/backups/{admin_client.post('/api/backups').json()['name']}").content
+    with zipfile.ZipFile(io.BytesIO(good)) as zf:
+        db = zf.read("vault.db")
+    big_manifest = json.dumps({"app": "The Vault", "pad": "x" * (backups.MAX_MANIFEST + 1)})
+    r = admin_client.post(
+        "/api/backups/upload", content=zip_with(tmp_path, {"backup.json": big_manifest, "vault.db": db})
+    )
+    assert r.status_code == 400 and r.json()["detail"] == "This isn't a backup of The Vault."
+    # A database bigger than there's room for (here: the limit made small).
+    monkeypatch.setattr(backups, "MAX_DB", len(db) - 1)
+    r = admin_client.post("/api/backups/upload", content=good)
+    assert r.status_code == 400 and "room on the disk" in r.json()["detail"]
+    assert not [p for p in backups.folder().iterdir() if p.is_dir()]
+
+
+def test_a_restore_whose_upgrade_fails_changes_nothing(admin_client, monkeypatch):
+    b = admin_client.post("/api/backups").json()
+    make_user(admin_client, "after")
+
+    def broken(path, backup=True):
+        raise migrations.UpgradeFailed(99, "a test step", None, RuntimeError("no"))
+
+    monkeypatch.setattr(migrations, "upgrade", broken)
+    r = admin_client.post(f"/api/backups/{b['name']}/restore", json={"confirm": True})
+    assert r.status_code == 400 and "Nothing was changed" in r.json()["detail"]
+    assert "after" in [u["username"] for u in admin_client.get("/api/users").json()]
+    assert [x["kind"] for x in admin_client.get("/api/backups").json()["backups"]] == ["manual"]
+
+
+def test_a_restore_that_fails_half_way_puts_the_live_database_back(admin_client, monkeypatch):
+    b = admin_client.post("/api/backups").json()
+    make_user(admin_client, "after")
+    real = backups._copy_db
+    calls = []
+
+    def fails_first(source, target):
+        calls.append(source)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        real(source, target)
+
+    monkeypatch.setattr(backups, "_copy_db", fails_first)
+    r = admin_client.post(f"/api/backups/{b['name']}/restore", json={"confirm": True})
+    assert r.status_code == 400 and "put back the database it had" in r.json()["detail"]
+    assert len(calls) == 2
+    assert "after" in [u["username"] for u in admin_client.get("/api/users").json()]
+
+
+def test_a_restore_whose_put_back_fails_too_says_which_backup_to_use(admin_client, monkeypatch):
+    b = admin_client.post("/api/backups").json()
+
+    def broken(source, target):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(backups, "_copy_db", broken)
+    r = admin_client.post(f"/api/backups/{b['name']}/restore", json={"confirm": True})
+    assert r.status_code == 400
+    detail = r.json()["detail"]
+    assert "didn't work either" in detail and "before-restore" in detail

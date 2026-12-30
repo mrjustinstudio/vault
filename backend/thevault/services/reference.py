@@ -154,7 +154,9 @@ def _picture(db: Session, http, info: commons.FileInfo, folder: Path, problems: 
     if row.path and (folder / row.path).is_file():
         return row
     try:
-        r = net.get(http, info.thumb_url)
+        if not info.thumb_url.startswith(commons.PICTURE_HOST):
+            raise net.SourceError("not on upload.wikimedia.org")
+        r = net.get(http, info.thumb_url, max_bytes=commons.MAX_BYTES)
         kind = r.headers.get("Content-Type", "").split(";")[0].strip()
         ext = EXTENSIONS.get(kind)
         if ext is None or len(r.content) > commons.MAX_BYTES:

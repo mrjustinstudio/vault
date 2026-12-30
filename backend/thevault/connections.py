@@ -9,8 +9,10 @@ not saved on the page.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
+import socket
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -21,6 +23,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import SessionLocal
 from .models import Setting
+from .words import keep
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +83,46 @@ def _address(url: str) -> tuple:
     except ValueError:
         return ("?", url)
     return (u.scheme.lower(), u.username, (u.hostname or "").lower(), port, u.path.rstrip("/"))
+
+
+# Where a cloud server answers questions about itself (its keys among
+# them): never an address for Arcadarr, Requestarr or RomM.
+_METADATA_NAMES = frozenset({"metadata", "metadata.google.internal", "metadata.goog"})
+_METADATA_IPS = frozenset(
+    ipaddress.ip_address(a) for a in ("100.100.100.200", "fd00:ec2::254", "fd00:ec2::23")
+)
+METADATA_ADDRESS = keep(
+    "The Vault doesn't contact that address: it's where a cloud server keeps its own settings."
+)
+
+
+def _host_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address a host part names, written any way a computer would read
+    it (169.254.169.254, 2852039166, 0xa9fea9fe, [::ffff:169.254.169.254])."""
+    host = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            ip = ipaddress.ip_address(socket.inet_aton(host))
+        except (OSError, ValueError):
+            return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def metadata_address(url: str) -> bool:
+    """Whether ``url`` points at a cloud server's settings address
+    (169.254.0.0/16 and the like), however it is written."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if host in _METADATA_NAMES:
+        return True
+    ip = _host_ip(host)
+    return ip is not None and (ip.is_link_local or ip in _METADATA_IPS)
 
 
 def same_address(a: str, b: str) -> bool:

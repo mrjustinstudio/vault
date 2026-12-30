@@ -259,6 +259,9 @@ def sync_marks(body: SyncIn, user: User = Depends(current_user), db: Session = D
     saved = same = 0
     lost: list[dict] = []
     unknown: list[int] = []
+    # Once Requestarr can't be reached, the rest of the wants here are only
+    # noted (asked the next time), not each made to wait for it.
+    reachable = True
     for game_id, change in latest.items():
         if game_id not in found:
             unknown.append(game_id)
@@ -282,5 +285,6 @@ def sync_marks(body: SyncIn, user: User = Depends(current_user), db: Session = D
             continue
         marking.apply(db, user, g, c, change.mark, form, at=at)
         db.commit()
+        reachable = marking.send_later(db, user, ask=reachable)
         saved += 1
     return {"saved": saved, "same": same, "lost": lost, "unknown": unknown}

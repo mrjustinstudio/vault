@@ -474,3 +474,21 @@ def test_changes_sent_from_another_site_are_refused(admin_client):
         headers={"X-Api-Key": r.json()["key"], "Sec-Fetch-Site": "cross-site"},
     )
     assert r.status_code == 200, r.text
+
+
+def test_api_answers_run_nothing_and_https_is_kept(app, admin_client):
+    """Part C: an API answer opened in a tab runs nothing; over https the
+    browser is told to keep using https; a NUL in an address is a 404."""
+    from fastapi.testclient import TestClient
+
+    from thevault.main import asgi_app
+
+    r = admin_client.get("/api/consoles")
+    assert r.headers["Content-Security-Policy"] == "default-src 'none'; frame-ancestors 'none'; sandbox"
+    assert "Strict-Transport-Security" not in r.headers
+    page = admin_client.get("/settings")
+    assert "script-src 'self'" in page.headers["Content-Security-Policy"]
+    with TestClient(asgi_app("127.0.0.1"), client=("127.0.0.1", 50000)) as c:
+        r = c.get("/api/health", headers={"X-Forwarded-Proto": "https"})
+        assert r.headers["Strict-Transport-Security"] == "max-age=31536000"
+        assert c.get("/%00").status_code == 404

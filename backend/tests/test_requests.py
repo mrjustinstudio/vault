@@ -362,3 +362,91 @@ def test_a_link_made_before_user_ref_is_pinned_on_first_use(kid, requestarr):
     assert want(kid)["request"]["status"] == "pending"
     with SessionLocal() as db:
         assert db.scalar(select(User.requestarr_ref).where(User.username == "kid")) == "refkid0000000001"
+
+
+def _locked_during_calls(requestarr) -> list[bool]:
+    """Each Requestarr call tries to take the database's write lock at once:
+    True where something else held it."""
+    import sqlite3
+
+    seen: list[bool] = []
+    handle = requestarr.handle
+
+    def checking(request):
+        con = sqlite3.connect(settings.db_path, timeout=0)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.rollback()
+            seen.append(False)
+        except sqlite3.OperationalError:
+            seen.append(True)
+        finally:
+            con.close()
+        return handle(request)
+
+    requestarr.handle = checking
+    net.TRANSPORT = httpx.MockTransport(checking)
+    return seen
+
+
+def test_requestarr_is_asked_with_nothing_held(kid, requestarr):
+    """A want, and taking it back, wait for Requestarr with no write open,
+    so nobody else's change waits for Requestarr (security-and-quality-pass part C)."""
+    seen = _locked_during_calls(requestarr)
+    assert want(kid)["request"] == {"status": "pending", "note": None}
+    want(kid, mark="own")
+    assert requestarr.calls["DELETE /api/service/requests/1"] == 1
+    assert seen and not any(seen)
+
+
+def test_a_sync_stops_asking_once_requestarr_cant_be_reached(kid, requestarr):
+    from thevault.db import SessionLocal
+    from thevault.models import Game
+
+    with SessionLocal() as db:
+        ids = list(db.scalars(select(Game.id).order_by(Game.id).limit(3)))
+    tries = []
+
+    def down(request):
+        tries.append(request.url.path)
+        raise httpx.ConnectError("refused", request=request)
+
+    net.TRANSPORT = httpx.MockTransport(down)
+    changes = [{"game_id": i, "mark": "want", "at": "2026-12-30T10:00:00Z"} for i in ids]
+    r = kid.post("/api/me/marks/sync", json={"changes": changes})
+    assert r.status_code == 200 and r.json()["saved"] == 3
+    # One try for the first want; the others are only noted.
+    assert tries == ["/api/service/ping"]
+    marks = {m["game_id"]: m for m in kid.get("/api/me/marks").json()["marks"]}
+    assert all(marks[i]["mark"] == "want" for i in ids)
+
+
+def test_a_take_back_is_sent_even_after_requestarr_was_unreachable(kid, requestarr):
+    from thevault.db import SessionLocal
+    from thevault.models import Game
+
+    want(kid)  # request 1, waiting
+    with SessionLocal() as db:
+        zelda = db.scalar(select(Game.id).where(Game.slug == "the-legend-of-zelda"))
+        other = db.scalar(select(Game.id).where(Game.id != zelda).order_by(Game.id))
+    calls = []
+    handle = requestarr.handle
+
+    def first_down(request):
+        calls.append(request.method)
+        if len(calls) == 1:
+            raise httpx.ConnectError("refused", request=request)
+        return handle(request)
+
+    net.TRANSPORT = httpx.MockTransport(first_down)
+    from datetime import UTC, datetime, timedelta
+
+    soon = datetime.now(UTC) + timedelta(seconds=5)
+    changes = [
+        {"game_id": other, "mark": "want", "at": soon.isoformat()},
+        {"game_id": zelda, "mark": "own", "at": (soon + timedelta(seconds=1)).isoformat()},
+    ]
+    r = kid.post("/api/me/marks/sync", json={"changes": changes})
+    assert r.status_code == 200, r.text
+    assert r.json()["lost"] == []
+    assert requestarr.calls["DELETE /api/service/requests/1"] == 1

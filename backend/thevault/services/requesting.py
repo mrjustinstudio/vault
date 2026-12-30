@@ -24,7 +24,7 @@ from ..config import settings
 from ..models import Console, Game, GameVersion, Mark, User
 from ..sources import http as net
 from ..words import keep, tr
-from .library import title_key
+from .library import UNREACHABLE_AT, title_key
 
 log = logging.getLogger(__name__)
 
@@ -188,7 +188,14 @@ def check(url: str, key: str, user: User | None = None) -> str:
     """Try an address and key before they're saved. Returns a line for the
     page; raises Problem."""
     conn = connections.Conn(url.rstrip("/"), key, "page", "page")
-    said = tr("Requestarr {version} answered and took the key.", version=ping(conn))
+    try:
+        version = ping(conn)
+    except Problem as e:
+        # Not the words for "I want this": here it's the address.
+        if str(e) == tr(UNREACHABLE):
+            raise Problem(tr(UNREACHABLE_AT, name="Requestarr")) from e
+        raise
+    said = tr("Requestarr {version} answered and took the key.", version=version)
     if user is not None:
         said += " " + profile_line(user, conn)
     return " ".join(said.split())
@@ -249,10 +256,17 @@ def ask(db: Session, user: User, mark: Mark, game: Game, console: Console) -> No
 
 def cancel(user: User, mark: Mark) -> None:
     """Take back a request still waiting for approval. Never raises."""
-    if mark.request_id is None or mark.request_status != "pending" or not profile_name(user):
+    if mark.request_id is None or mark.request_status != "pending":
+        return
+    cancel_id(user, mark.request_id)
+
+
+def cancel_id(user: User, request_id: int) -> None:
+    """Take back this person's request ``request_id``. Never raises."""
+    if not profile_name(user):
         return
     try:
-        _call(user, "DELETE", f"/api/service/requests/{mark.request_id}")
+        _call(user, "DELETE", f"/api/service/requests/{request_id}")
     except Problem:
         pass
 

@@ -78,13 +78,19 @@ def _said(r: httpx.Response) -> str:
     try:
         body = r.json()
     except (ValueError, RecursionError):
-        return r.text[:300]
+        return _one_line(r.text) or f"IGDB answered {r.status_code}"
     items = body if isinstance(body, list) else [body]
     parts = []
     for item in items:
         if isinstance(item, dict):
             parts.append(" ".join(str(item.get(k, "")) for k in ("title", "cause") if item.get(k)))
-    return "; ".join(p for p in parts if p)[:300] or f"IGDB answered {r.status_code}"
+    return _one_line("; ".join(p for p in parts if p)) or f"IGDB answered {r.status_code}"
+
+
+def _one_line(text: str) -> str:
+    """At most 300 characters, with no line breaks or other control
+    characters (so it can't start a made-up line in the log)."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text[:2000]).split())[:300]
 
 
 def forget_signins() -> None:

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import sessions
+from .. import apikeys, sessions
 from ..auth import require_admin, require_signed_in_admin
 from ..db import get_session
 from ..models import ROLE_ADMIN, User
@@ -74,7 +74,7 @@ def list_users(_: User = Depends(require_admin), db: Session = Depends(get_sessi
 
 @router.post("", status_code=201)
 def create_user(
-    body: UserCreate, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+    body: UserCreate, admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)
 ) -> dict:
     name = clean_username(body.username)
     if db.scalar(select(User).where(User.username_key == username_key(name))):
@@ -125,7 +125,7 @@ def get_user(user_id: IdPath, _: User = Depends(require_admin), db: Session = De
 def update_user(
     user_id: IdPath,
     body: UserUpdate,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_signed_in_admin),
     db: Session = Depends(get_session),
 ) -> dict:
     user = _get(db, user_id)
@@ -140,6 +140,9 @@ def update_user(
     if "display_name" in fields:
         user.display_name = (body.display_name or "").strip() or None
     if "role" in fields and body.role and body.role != user.role:
+        if user.role == ROLE_ADMIN:
+            # Keys are an admin's: they don't go on working as a member.
+            apikeys.revoke_all(db, user)
         user.role = body.role
         events.record(
             db, "user.make_admin" if body.role == ROLE_ADMIN else "user.make_user", by=admin, target_user=user
@@ -168,7 +171,8 @@ def reset_password(
     db: Session = Depends(get_session),
 ) -> dict:
     """Give a profile a new password (for someone who forgot theirs). They
-    choose their own at their next sign-in, and are signed out everywhere."""
+    choose their own at their next sign-in, are signed out everywhere, and
+    their API keys stop working."""
     user = _get(db, user_id)
     problem = password_problem(body.password, user.username)
     if problem:
@@ -176,6 +180,8 @@ def reset_password(
     user.password_hash = hash_password(body.password)
     user.must_change_password = user.id != admin.id
     sessions.end_everywhere(db, user)
+    # A reset is for a forgotten or lost password: keys made with it go too.
+    apikeys.revoke_all(db, user)
     events.record(db, "user.reset_password", by=admin, target_user=user)
     db.commit()
     # Reviewed: logs two row numbers, never the password.
@@ -186,7 +192,7 @@ def reset_password(
 
 @router.delete("/{user_id}", status_code=204)
 def delete_user(
-    user_id: IdPath, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+    user_id: IdPath, admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)
 ) -> None:
     user = _get(db, user_id)
     if user.id == admin.id:

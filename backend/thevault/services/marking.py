@@ -21,6 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..models import FORMS, MARK_OWN, MARK_WANT, Console, Game, Mark, MarkRemoval, User, utcnow
+from ..words import tr
 from . import requesting
 
 # The form argument when the change doesn't say: an "own" that stays "own"
@@ -70,7 +71,7 @@ def apply(
     row = db.scalar(select(Mark).where(Mark.user_id == user.id, Mark.game_id == game.id))
     before = (row.status, row.form) if row is not None else None
     if row is not None and row.status == MARK_WANT and mark != MARK_WANT:
-        requesting.cancel(user, row)
+        cancel_later(db, row)
         row.request_id = row.request_status = row.request_note = None
     if mark is None:
         if row is not None:
@@ -92,15 +93,73 @@ def apply(
         row.form = None
     elif form is not KEEP:
         row.form = form if form in FORMS else None
-    # Ask Requestarr once; a press after a failed try asks again.
+    # Ask Requestarr once; a press after a failed try asks again. It's
+    # asked by send_later, once this change is saved.
     if row.status == MARK_WANT and row.request_id is None and requesting.configured():
-        requesting.ask(db, user, row, game, console)
+        _later(db).append(("ask", game.id))
     if before != (row.status, row.form):
         row.changed_at = at
-        # After asking Requestarr, which can take a while: a phone asking
-        # what changed meanwhile allows for a minute (api/sync.py).
         row.saved_at = utcnow()
     return row
+
+
+# What Requestarr is to hear once the change is saved (db.info).
+_LATER = "requestarr_later"
+
+
+def _later(db: Session) -> list[tuple[str, int]]:
+    return db.info.setdefault(_LATER, [])
+
+
+def cancel_later(db: Session, row: Mark) -> None:
+    """Take back this mark's request once the change is saved, if it is
+    still waiting for approval. Doesn't touch the row."""
+    if row.request_id is not None and row.request_status == "pending":
+        _later(db).append(("cancel", row.request_id))
+
+
+def send_later(db: Session, user: User, ask: bool = True) -> bool:
+    """After the commit: tell Requestarr of the wants made and the
+    requests taken back. Requestarr can take seconds to answer, so this
+    never runs inside a write (that held the database for everyone).
+    Commits each answer it notes. With ``ask`` False (Requestarr couldn't
+    be reached a moment ago) a want is only noted as not asked yet, so
+    pressing again asks; a request to take back is tried either way.
+    Returns False when Requestarr couldn't be reached."""
+    todo = db.info.pop(_LATER, [])
+    reachable = ask
+    unreachable = tr(requesting.UNREACHABLE)
+    for what, value in todo:
+        if what == "cancel":
+            # Always tried: the mark no longer keeps the request's id, so
+            # this is the only chance to take it back.
+            requesting.cancel_id(user, value)
+            continue
+        found = db.execute(
+            select(Mark, Game, Console)
+            .join(Game, Game.id == Mark.game_id)
+            .join(Console, Console.id == Game.console_id)
+            .where(Mark.user_id == user.id, Mark.game_id == value)
+        ).first()
+        if found is None:
+            continue
+        row, game, console = found
+        if row.status != MARK_WANT or row.request_id is not None:
+            continue
+        # Nothing is written while Requestarr is asked: the notes are set on
+        # the row, and saved in one short commit after.
+        with db.no_autoflush:
+            if reachable:
+                requesting.ask(db, user, row, game, console)
+                reachable = row.request_note != unreachable
+            else:
+                row.request_id = row.request_status = None
+                row.request_note = unreachable
+            # After asking, which can take a while: a phone asking what
+            # changed meanwhile allows for a minute (api/sync.py).
+            row.saved_at = utcnow()
+        db.commit()
+    return reachable
 
 
 def touched(row: Mark) -> None:

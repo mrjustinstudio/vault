@@ -47,6 +47,7 @@ ACTIONS = frozenset(
         "key.add",
         "key.remove",
         "backup.make",
+        "backup.download",
         "backup.upload",
         "backup.delete",
         "backup.restore",

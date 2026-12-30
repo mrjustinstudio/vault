@@ -85,8 +85,8 @@ def test_paste_the_arcadarr_key(admin_client, apps, caplog):
         "/api/connections/arcadarr", json={"url": "http://arcadarr.test:6503", "api_key": ARC_KEY}
     )
     assert r.status_code == 400
-    # One sentence, then "Nothing was saved." (not "…4 tries Nothing was saved.").
-    assert r.json()["detail"].endswith("(tried 4 times). Nothing was saved.")
+    # Tried once (no waits between tries for an address being typed in).
+    assert r.json()["detail"] == "Couldn't reach Arcadarr at that address. Nothing was saved."
     assert connections.get("arcadarr").url == ARC_URL
 
 
@@ -204,3 +204,42 @@ def test_a_saved_key_never_follows_a_new_address(admin_client, apps, monkeypatch
     r = admin_client.put(f"/api/connections/{service}", json={"url": same})
     assert r.status_code == 200, r.text
     assert all(".test" in u for u, _ in seen)
+
+
+@pytest.mark.parametrize("service", ["arcadarr", "requestarr"])
+def test_check_and_save_tries_a_wrong_address_once(admin_client, apps, monkeypatch, service):
+    """No retries with waits for an address being typed in (part C)."""
+    tries = []
+
+    def down(request):
+        tries.append(request.url.path)
+        raise httpx.ConnectError("refused", request=request)
+
+    monkeypatch.setattr(net, "TRANSPORT", httpx.MockTransport(down))
+    waits = []
+    monkeypatch.setattr(net, "sleep", waits.append)
+    name = service.capitalize()
+    url, key = (ARC_URL, ARC_KEY) if service == "arcadarr" else (REQ_URL, REQ_KEY)
+    r = admin_client.put(f"/api/connections/{service}", json={"url": url, "api_key": key})
+    assert r.status_code == 400
+    assert r.json()["detail"] == f"Couldn't reach {name} at that address. Nothing was saved."
+    assert len(tries) == 1 and waits == []
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://169.254.169.254",
+        "http://2852039166",
+        "http://0xa9fea9fe:80",
+        "http://[::ffff:169.254.169.254]",
+        "http://[fd00:ec2::254]",
+        "http://metadata.google.internal",
+    ],
+)
+def test_a_cloud_servers_settings_address_is_turned_down(admin_client, apps, address):
+    for service in ("arcadarr", "requestarr"):
+        r = admin_client.put(f"/api/connections/{service}", json={"url": address, "api_key": ARC_KEY})
+        assert r.status_code == 422 and "cloud server" in r.json()["detail"], address
+    r = admin_client.post("/api/me/import/romm", json={"address": address, "token": "a" * 20})
+    assert r.status_code == 422 and "cloud server" in r.json()["detail"]

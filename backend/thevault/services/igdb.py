@@ -603,7 +603,7 @@ def save_console(
     for igdb_id, row in rows.items():
         values = {
             "name": str(row.get("name") or "")[:500],
-            "url": (row.get("url") or None),
+            "url": igdb_link(row.get("url")),
             "cover": _cover(row),
             "data": source.dumps(detail(row)),
             "read_at": now,
@@ -782,6 +782,15 @@ SIZES = {
 IMAGE_RE = re.compile(r"^[a-z0-9]{1,40}$")
 _stats_lock = threading.Lock()
 _stats: tuple[float, dict] | None = None
+# The saved pictures stop growing past this: the ones saved longest ago are
+# deleted (down to nine tenths of it), and fetched again if asked for.
+CACHE_LIMIT = 4 * 1024**3
+# One download of a picture at a time (others asking wait, then use it).
+_download_locks = [threading.Lock() for _ in range(64)]
+_saved_lock = threading.Lock()
+_saved_bytes: int | None = None  # counted once, then kept up as pictures are saved
+# A .part file this old is left from a download that stopped.
+PART_AGE = 3600
 
 
 def pictures_on(db: Session) -> bool:
@@ -803,6 +812,11 @@ def picture_link(size: str, image_id: str | None) -> str | None:
     return urlbase.link(f"/api/pictures/igdb/{size}/{image_id}.jpg") if image_id else None
 
 
+def igdb_link(url) -> str | None:
+    """The game's page on IGDB: only an address on www.igdb.com."""
+    return url[:500] if isinstance(url, str) and url.startswith("https://www.igdb.com/") else None
+
+
 def cache_dir() -> Path:
     return picture_dir() / "igdb"
 
@@ -819,13 +833,82 @@ def cached_picture(db: Session, size: str, image_id: str) -> Path | None:
     path = cache_dir() / size / f"{known.image_id}.jpg"
     if path.is_file():
         return path
-    data = source.download_picture(size, known.image_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
-    part.write_bytes(data)
-    os.replace(part, path)
+    with _download_locks[hash((size, known.image_id)) % len(_download_locks)]:
+        if path.is_file():  # saved by the request that asked first
+            return path
+        data = source.download_picture(size, known.image_id)
+        part = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part.write_bytes(data)
+            os.replace(part, path)
+        except OSError as e:
+            part.unlink(missing_ok=True)
+            log.warning("An IGDB picture couldn't be saved: %s", e.strerror or type(e).__name__)
+            return None
     _forget_stats()
+    _count_saved(len(data), path)
     return path
+
+
+def _files() -> list[tuple[float, int, Path]]:
+    """Every saved picture (when saved, bytes, path); stale .part files go."""
+    out = []
+    folder = cache_dir()
+    if not folder.is_dir():
+        return out
+    now = time.time()
+    for sub in folder.iterdir():
+        if not sub.is_dir():
+            continue
+        with os.scandir(sub) as entries:
+            for e in entries:
+                if not e.is_file():
+                    continue
+                st = e.stat()
+                if e.name.endswith(".jpg"):
+                    out.append((st.st_mtime, st.st_size, Path(e.path)))
+                elif e.name.endswith(".part") and now - st.st_mtime > PART_AGE:
+                    Path(e.path).unlink(missing_ok=True)
+    return out
+
+
+def _count_saved(added: int, keep: Path) -> None:
+    """Keep the saved pictures under CACHE_LIMIT, deleting the ones saved
+    longest ago (never ``keep``, the one just saved)."""
+    global _saved_bytes
+    with _saved_lock:
+        if _saved_bytes is None:
+            files = _files()
+            _saved_bytes = sum(size for _, size, _ in files)
+        else:
+            files = None
+            _saved_bytes += added
+        if _saved_bytes <= CACHE_LIMIT:
+            return
+        if files is None:
+            files = _files()
+            _saved_bytes = sum(size for _, size, _ in files)
+        target = CACHE_LIMIT * 9 // 10
+        dropped = 0
+        for _, size, path in sorted(files, key=lambda f: f[0]):
+            if _saved_bytes <= target:
+                break
+            if path == keep:
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            _saved_bytes -= size
+            dropped += 1
+    if dropped:
+        log.info(
+            "Deleted %d of the oldest saved IGDB pictures to stay under %d GB.",
+            dropped,
+            CACHE_LIMIT // 1024**3,
+        )
+        _forget_stats()
 
 
 def _forget_stats() -> None:
@@ -859,7 +942,10 @@ def cache_stats() -> dict:
 
 def empty_cache() -> dict:
     """Delete every saved IGDB picture. Returns what was there."""
+    global _saved_bytes
     before = cache_stats()
-    shutil.rmtree(cache_dir(), ignore_errors=True)
+    with _saved_lock:
+        shutil.rmtree(cache_dir(), ignore_errors=True)
+        _saved_bytes = None
     _forget_stats()
     return before

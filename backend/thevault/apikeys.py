@@ -2,8 +2,11 @@
 
 A key is "vault_" and 43 random characters; only its SHA-256 is stored, so
 it can be shown just once. A key acts as the profile that made it: it stops
-working when that profile is turned off or deleted. It can't make or revoke
-keys, change passwords, or upload and restore backups: those need signing in.
+working when that profile is turned off or deleted, and goes when an admin
+resets its password or it stops being an admin. It can't make or revoke keys,
+change passwords, add, change or remove people, change the connections (where
+saved keys are sent), or upload, restore or delete backups: those need signing
+in.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import hashlib
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from .db import note_quietly
@@ -38,6 +41,11 @@ def make(db: Session, user: User, name: str) -> tuple[ApiKey, str]:
     db.add(row)
     db.commit()
     return row, key
+
+
+def revoke_all(db: Session, user: User) -> int:
+    """Every key of this profile stops working. Doesn't commit. Returns how many."""
+    return db.execute(delete(ApiKey).where(ApiKey.user_id == user.id)).rowcount or 0
 
 
 def user_for(db: Session, key: str) -> User | None:

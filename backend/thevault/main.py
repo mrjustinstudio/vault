@@ -74,6 +74,11 @@ CSP = (
     "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; "
     "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
+# API answers are data, never a page: opened in a tab, nothing in one runs.
+# (Pictures keep the page's, so a picture opened on its own still shows.)
+API_CSP = "default-src 'none'; frame-ancestors 'none'; sandbox"
+# Over https, browsers are told to use https here for a year.
+HSTS = "max-age=31536000"
 # Browser features no page here uses are off. Copying to the clipboard (an
 # API key, the Status report) and full screen are only for this site.
 # Only names browsers know: an unknown one is logged as a console error.
@@ -255,7 +260,8 @@ def create_app() -> FastAPI:
             '(a session cookie; with "token": true, a token to send as Authorization: Bearer, '
             "as the phone app does), or send an API key from Settings > API as the X-Api-Key header. "
             "A key acts as the admin who made it, except that it can't make or revoke keys, change "
-            "passwords, or upload and restore backups. An operation marked x-admin-only answers "
+            "passwords, add, change or remove people, change the connections, or upload, restore or "
+            "delete backups. An operation marked x-admin-only answers "
             "403 to a profile that isn't an admin."
         ),
         lifespan=lifespan,
@@ -306,14 +312,19 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
-        response.headers.setdefault("Content-Security-Policy", CSP)
+        route = urlbase.route_path(request.scope)
+        api = route.startswith("/api/")
+        picture = route.startswith("/api/pictures/")
+        response.headers.setdefault("Content-Security-Policy", API_CSP if api and not picture else CSP)
+        if request.url.scheme == "https":
+            response.headers.setdefault("Strict-Transport-Security", HSTS)
         response.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
         # Everything comes from this server, so the page can be kept apart
         # from other sites' windows and refuse their files.
         response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         response.headers.setdefault("Cross-Origin-Embedder-Policy", "require-corp")
         response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
-        if urlbase.route_path(request.scope).startswith("/api/"):
+        if api:
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -423,7 +434,8 @@ def _mount_web_ui(app: FastAPI) -> None:
     def web_ui(path: str, request: Request, db: Session = Depends(get_session)) -> FileResponse:
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not found")
-        if path:
+        # A NUL can't be in a file name (and the check below would fail on it).
+        if path and "\x00" not in path:
             # Reviewed: only a file inside STATIC_DIR is served; the check below refuses anything else.
             # codeql[py/path-injection]
             candidate = (STATIC_DIR / path).resolve()
@@ -447,7 +459,8 @@ def asgi_app(trusted_proxies: str | None = None):
 
 def reset_password(username: str) -> int:
     """Recovery from the host: give a profile a temporary password it must
-    change at its next sign-in. Prints the temporary password."""
+    change at its next sign-in, sign it out everywhere and end its API keys
+    (as Users > Reset password does). Prints the temporary password."""
     try:
         init_db()
     except migrations.StartProblem as problem:
@@ -463,6 +476,7 @@ def reset_password(username: str) -> int:
         user.must_change_password = True
         user.is_active = True
         sessions.end_everywhere(db, user)
+        apikeys.revoke_all(db, user)
         db.commit()
     print(f"Temporary password for {username}: {temp}")
     print("It has to be changed at the next sign-in.")

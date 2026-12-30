@@ -470,3 +470,55 @@ def test_ids_are_looked_up_in_pieces_sqlite_takes():
 
     pieces = importing.chunks(range(70_000))
     assert max(len(p) for p in pieces) <= 32_766 and sum(len(p) for p in pieces) == 70_000
+
+
+def test_json_depth_reads_brackets_not_strings():
+    import time
+
+    from thevault.services.importing import json_depth
+
+    assert json_depth(b"") == 0 and json_depth(b"7") == 0
+    assert json_depth(b"[[]]") == 2
+    assert json_depth(b'{"a": "[[[[", "b": [1, {"c": "x\\"]"}]}') == 3
+    assert json_depth(b'{"items": ' + b"[" * 100_000 + b"]" * 100_000 + b"}") == 100_001
+    # A string left open, full of escaped quotes, is gone through once.
+    started = time.monotonic()
+    assert json_depth(b'["' + b'\\"' * 2_000_000) == 1
+    assert time.monotonic() - started < 5
+
+
+def test_a_romm_page_nested_past_64_is_turned_down_before_it_is_read(admin_client, monkeypatch):
+    from thevault.services import importing
+
+    add_games()
+    read = []
+    real = importing.json.loads
+    # Only RomM's pages count (json.loads also reads the test's own request and answer).
+    monkeypatch.setattr(
+        importing.json,
+        "loads",
+        lambda body, **kw: (
+            (b'"items"' in body and read.append(1)) or real(body, **kw)
+            if isinstance(body, bytes)
+            else real(body, **kw)
+        ),
+    )
+    rom = {"name": "Tetris", "platform_slug": "gb", "rom_user": {"status": "finished"}}
+
+    def page(lists):
+        value = 0
+        for _ in range(lists):
+            value = [value]
+        return {"items": [{**rom, "x": value}], "total": 1}
+
+    deep, ok = page(62), page(61)
+    assert importing.json_depth(json.dumps(deep).encode()) == 65
+    assert importing.json_depth(json.dumps(ok).encode()) == 64
+    fake_romm(monkeypatch, [], lambda request: httpx.Response(200, json=deep))
+    r = romm(admin_client)
+    assert r.status_code == 400 and "not like RomM" in r.json()["detail"]
+    assert read == []
+    # 64 deep is still read.
+    fake_romm(monkeypatch, [], lambda request: httpx.Response(200, json=ok))
+    r = romm(admin_client)
+    assert r.status_code == 200, r.text

@@ -14,13 +14,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import __version__, languages
-from ..auth import clear_session_cookie, client_ip, current_user, session_user
+from ..auth import clear_session_cookie, current_user, session_user
 from ..db import get_session
 from ..models import CONTROLLER_STYLES, ROLE_ADMIN, ApiKey, Console, Game, GameHide, Mark, Play, User
 from ..passwords import verify_password
 from ..services import events
 from ..words import tr
-from .auth import _locked, _throttle
+from .auth import _count_try, _right, _wrong
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/me", tags=["me"])
@@ -209,10 +209,11 @@ def delete_my_profile(
 ) -> Response:
     """Delete this profile with its marks, play status and API keys, after the
     password is typed again. Requests already sent to Requestarr stay there."""
-    _locked(request)
+    _count_try(request)
     if not verify_password(body.password, user.password_hash):
-        _throttle(request).failed(client_ip(request))
+        _wrong(request)
         raise HTTPException(status_code=400, detail=tr("That password isn't right."))
+    _right(request)
     was_admin = user.role == ROLE_ADMIN
     user_id = user.id
     events.forget(db, user_id)

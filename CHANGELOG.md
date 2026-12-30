@@ -3,6 +3,75 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
+## 0.10.0-beta.4 (2026-12-30): fifth public beta
+
+### Security
+
+- An API key could do more than the API description said: add, change or remove users (making a
+  new admin among them), change Settings > Connections, and delete backups. Now those need
+  someone signed in, as making keys, changing passwords and restoring backups already did. A
+  user's keys also stop working when their password is reset (on Users, or with
+  `thevault reset-password`) and when they stop being an admin. This affects 0.10.0-beta.1 to
+  0.10.0-beta.3 (API keys came in 0.10.0-beta.1).
+  What to do: update. If someone else may have seen a key, revoke it on Settings > API.
+- Restoring a backup brought back API keys revoked after it was made. Now a key revoked since
+  the backup stays revoked, as an ended sign-in already did. This affects 0.10.0-beta.1 to
+  0.10.0-beta.3.
+  What to do: update. If you restored a backup after revoking a key, revoke it again.
+- Restoring is safer. A backup from an older version is now upgraded before anything is changed,
+  and if that fails nothing is. If copying it in fails part way, The Vault puts back the
+  database it had. A backup whose database has triggers or views (The Vault never makes them)
+  is refused, a backup is never unpacked past the free disk space or a size limit, its
+  description is read only up to 64 KB, and an uploaded backup goes to disk as it arrives instead
+  of into memory. This affects 0.10.0-beta.1 to 0.10.0-beta.3.
+  What to do: update. Restore only backups you made.
+- Anyone on the internet who could reach the sign-in page could stop sign-in for everybody,
+  at home too, with 20 wrong passwords in 15 minutes, and tries sent at the same moment could
+  get past the limit of 5. Now the limit for everyone leaves out the home network (an address
+  there keeps its own limit of 5), only wrong passwords count toward it, and each try counts
+  against its address as it starts. Opening The Vault by its internet name from home can count
+  as outside. This affects 0.9.0 to 0.10.0-beta.3.
+  What to do: update.
+- The saved game pictures had no size limit, so a signed-in user opening every picture could
+  fill the disk. Now they stop at 4 GB: The Vault deletes the ones saved longest ago, and
+  fetches them again when asked. One picture asked for twice at once is fetched once, and a
+  picture that can't be saved leaves nothing half written. This affects 0.9.0 to 0.10.0-beta.3.
+  What to do: update.
+- Settings > Connections and reading a RomM list turn down a cloud server's own settings
+  address (169.254.169.254 and the like, however it's written), whose answers can hold that
+  server's keys. A name that only leads there through DNS isn't caught. This affects 0.9.0 to
+  0.10.0-beta.3.
+  What to do: update.
+- Smaller fixes:
+  - An API answer opened in a browser tab now runs nothing (its own Content-Security-Policy).
+  - Over https, browsers are told to keep using https (Strict-Transport-Security, one year).
+  - The IGDB link on a game page goes only to www.igdb.com.
+  - Console and company pictures are fetched only from upload.wikimedia.org, and one that's too
+    big is refused as it arrives.
+  - A game-list zip that lists more files than LaunchBox ever makes is turned down before it's
+    opened; a game name made of many brackets is read as quickly as any other; and only 3 game
+    lists are received at once.
+  - IGDB's own error text is written to the log on one line.
+  - Each backup download is noted on System > Events.
+  - Reading a RomM: a page over 8 MB (was 32 MB), or one nested far deeper than RomM's answers, is
+    turned down before it's read. On the Python the image runs, a page of 32 MB of brackets took
+    about 1 GB of memory for a moment. This one affects 0.10.0-beta.3.
+  What to do: update.
+
+### Fixed
+
+- I want this, and a phone's sync, now ask Requestarr after the change is saved. Before, a slow
+  or unreachable Requestarr held up everyone's changes for as long as it took to answer. A sync
+  that finds Requestarr unreachable stops asking for the rest of its wants; pressing I want this
+  again asks.
+- Check and save on Settings > Connections tries Arcadarr once, so a wrong address says so at
+  once instead of after about 80 seconds, and both apps now say "Couldn't reach … at that
+  address" (Requestarr's said to untick and tick I want this).
+- The backup made before an import is kept for each person (the last 3 each, instead of 3 for
+  everyone), and adding again within ten minutes uses the same one.
+- An address with a NUL in it (`/%00`) gave an error and a traceback in the log; now it's a
+  "not found" page.
+
 ## 0.10.0-beta.3 (2026-12-30): fourth public beta
 
 ### Security

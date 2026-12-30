@@ -885,9 +885,9 @@
     }
   },
   "info": {
-    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie; with \"token\": true, a token to send as Authorization: Bearer, as the phone app does), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, or upload and restore backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin.",
+    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie; with \"token\": true, a token to send as Authorization: Bearer, as the phone app does), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, add, change or remove people, change the connections, or upload, restore or delete backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin.",
     "title": "The Vault",
-    "version": "0.10.0-beta.3"
+    "version": "0.10.0-beta.4"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -1408,7 +1408,7 @@
     },
     "/api/backups/upload": {
       "post": {
-        "description": "The file itself is the request body (Content-Type application/zip).",
+        "description": "The file itself is the request body (Content-Type application/zip).\nIt goes to disk as it comes, never whole into memory.",
         "operationId": "upload_backup_api_backups_upload_post",
         "responses": {
           "201": {
@@ -5961,7 +5961,7 @@
     },
     "/api/users/{user_id}/password": {
       "post": {
-        "description": "Give a profile a new password (for someone who forgot theirs). They\nchoose their own at their next sign-in, and are signed out everywhere.",
+        "description": "Give a profile a new password (for someone who forgot theirs). They\nchoose their own at their next sign-in, are signed out everywhere, and\ntheir API keys stop working.",
         "operationId": "reset_password_api_users__user_id__password_post",
         "parameters": [
           {

@@ -127,7 +127,7 @@ export default function ApiKeys() {
         </h2>
         <p className="text-sm text-muted">
           {t(
-            "Scripts and dashboards can use The Vault's API with a key sent as the {header} header. A key acts as the admin who made it, but it can't make or revoke keys, change passwords, or upload and restore backups. {link}",
+            "Scripts and dashboards can use The Vault's API with a key sent as the {header} header. A key acts as the admin who made it, but it can't make or revoke keys, change passwords, add, change or remove users, change the connections, or upload, restore or delete backups. {link}",
             {
               header: <code>X-Api-Key</code>,
               link: (

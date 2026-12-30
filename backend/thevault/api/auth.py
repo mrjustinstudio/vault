@@ -69,8 +69,14 @@ def _throttle(request: Request):
     return request.app.state.login_throttle
 
 
-def _locked(request: Request) -> None:
-    wait = _throttle(request).retry_after(client_ip(request))
+def _home(request: Request) -> bool:
+    return is_home_address(client_ip(request))
+
+
+def _count_try(request: Request) -> None:
+    """A password (or setup code) try starts: refused with 429 past the
+    limit, else counted as wrong until _right(request)."""
+    wait = _throttle(request).begin(client_ip(request), _home(request))
     if wait:
         minutes = max(1, (wait + 59) // 60)
         raise HTTPException(
@@ -82,6 +88,14 @@ def _locked(request: Request) -> None:
             ),
             headers={"Retry-After": str(wait)},
         )
+
+
+def _right(request: Request) -> None:
+    _throttle(request).succeeded(client_ip(request), _home(request))
+
+
+def _wrong(request: Request) -> None:
+    _throttle(request).wrong(client_ip(request), _home(request))
 
 
 def _user_count(db: Session) -> int:
@@ -126,7 +140,7 @@ def setup(body: SetupForm, request: Request, response: Response, db: Session = D
     like a wrong password."""
     if _user_count(db):
         raise HTTPException(status_code=409, detail=tr("Setup is already done. Please sign in."))
-    _locked(request)
+    _count_try(request)
     ip = client_ip(request)
     if not settings.allow_remote_setup and not is_home_address(ip):
         raise HTTPException(
@@ -135,7 +149,7 @@ def setup(body: SetupForm, request: Request, response: Response, db: Session = D
     if not setup_code.matches(body.setup_code):
         if setup_code.current() is None:
             setup_code.announce()  # the file was deleted, or the database emptied while running
-        _throttle(request).failed(ip)
+        _wrong(request)
         log.warning("Wrong setup code from %s", ip)
         raise HTTPException(
             status_code=403,
@@ -144,6 +158,7 @@ def setup(body: SetupForm, request: Request, response: Response, db: Session = D
                 "in its data folder."
             ),
         )
+    _right(request)
     name = clean_username(body.username)
     problem = password_problem(body.password, name)
     if problem:
@@ -161,7 +176,6 @@ def setup(body: SetupForm, request: Request, response: Response, db: Session = D
     events.record(db, "setup.admin", by=user)
     db.commit()
     setup_code.clear()
-    _throttle(request).succeeded(ip)
     log.info("First admin created from %s", ip)
     set_session_cookie(response, request, db, user)
     return {"setup_needed": False, "user": user_out(user)}
@@ -173,17 +187,17 @@ def login(body: SignInForm, request: Request, response: Response, db: Session = 
     token instead (``token`` in the answer) for the phone app to send as
     Authorization: Bearer. A few wrong passwords from one address slow
     further tries down."""
-    _locked(request)
+    _count_try(request)
     ip = client_ip(request)
     user = db.scalar(select(User).where(User.username_key == username_key(body.username)))
     ok = verify_password(body.password, user.password_hash if user else None)
     if not ok or user is None or not user.is_active:
-        _throttle(request).failed(ip)
+        _wrong(request)
         # Reviewed: logs the address only, never the name or password typed.
         # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
         log.warning("Wrong user name or password from %s", ip)
         raise HTTPException(status_code=401, detail=tr("Wrong user name or password."))
-    _throttle(request).succeeded(ip)
+    _right(request)
     user.last_login_at = utcnow()
     db.commit()
     if body.token:
@@ -278,10 +292,11 @@ def change_password(
 ) -> dict:
     """Change your own password. Signs out your other sessions. From the
     phone app (a token), the answer has the phone's new ``token``."""
-    _locked(request)
+    _count_try(request)
     if not verify_password(body.current_password, user.password_hash):
-        _throttle(request).failed(client_ip(request))
+        _wrong(request)
         raise HTTPException(status_code=400, detail=tr("Your current password isn't right."))
+    _right(request)
     problem = password_problem(body.new_password, user.username)
     if problem:
         raise HTTPException(status_code=422, detail=problem)

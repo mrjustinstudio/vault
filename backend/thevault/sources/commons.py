@@ -15,6 +15,8 @@ API = "https://commons.wikimedia.org/w/api.php"
 WIDTH = 800
 BATCH = 50  # the API's limit on titles per request
 MAX_BYTES = 8_000_000
+# Where Wikimedia keeps its pictures: the only place one is fetched from.
+PICTURE_HOST = "https://upload.wikimedia.org/"
 
 _TAG = re.compile(r"<[^>]+>")
 

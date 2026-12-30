@@ -93,11 +93,27 @@ def _get(http: httpx.Client, path: str, **params):
         raise
 
 
+UNREACHABLE_AT = keep("Couldn't reach {name} at that address.")
+
+
 def check(url: str, key: str) -> str:
-    """Try an address and key before they're saved. Returns a line for the
-    page; raises Refused or net.SourceError."""
+    """Try an address and key before they're saved, once: a wrong address
+    answers at once instead of being retried. Returns a line for the page;
+    raises Refused or net.SourceError."""
     with _client(connections.Conn(url.rstrip("/"), key, "page", "page")) as http:
-        platforms = _get(http, "/api/platforms")
+        try:
+            r = http.get("/api/platforms")
+        except httpx.HTTPError as e:
+            log.info("Arcadarr couldn't be reached for the check: %s", type(e).__name__)
+            raise net.SourceError(tr(UNREACHABLE_AT, name="Arcadarr")) from e
+    if r.status_code in (401, 403):
+        raise Refused(tr(KEY_REFUSED))
+    if r.status_code >= 400:
+        raise net.SourceError(tr("Arcadarr answered {code}.", code=r.status_code))
+    try:
+        platforms = r.json()
+    except (ValueError, RecursionError):
+        platforms = None
     if not isinstance(platforms, list):
         raise net.SourceError(tr("That address answered, but not like Arcadarr does."))
     return tr_n(

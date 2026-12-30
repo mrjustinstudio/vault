@@ -160,7 +160,7 @@ export function IgdbAbout({ igdb, title }) {
 // there, as one sentence for each case.
 function FromIgdb({ igdb, title, pictures }) {
   const vars = {
-    site: igdb.url ? (
+    site: /^https:\/\/www\.igdb\.com\//.test(igdb.url || '') ? (
       <a href={igdb.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-copper">
         IGDB.com
       </a>

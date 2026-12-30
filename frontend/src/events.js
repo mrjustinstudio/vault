@@ -26,6 +26,7 @@ const SAYS = labels({
   'key.add': N('{who} made the API key {target}.'),
   'key.remove': N('{who} removed the API key {target}.'),
   'backup.make': N('{who} made the backup {target}.'),
+  'backup.download': N('{who} downloaded the backup {target}.'),
   'backup.upload': N('{who} uploaded the backup {target}.'),
   'backup.delete': N('{who} deleted the backup {target}.'),
   'backup.restore': N('{who} restored the backup {target}.'),

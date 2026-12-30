@@ -42,7 +42,7 @@ from sqlalchemy import select
 
 from .. import __version__, migrations
 from ..config import settings
-from ..models import Setting, SignIn, utcnow
+from ..models import ApiKey, Setting, SignIn, utcnow
 from ..words import keep, tr
 
 log = logging.getLogger(__name__)
@@ -68,8 +68,18 @@ KINDS = {
     "before-import": keep("Before an import"),
     "uploaded": keep("Uploaded"),
 }
-# Before-import backups kept; older ones go when the next import starts.
+# Before-import backups kept for each person; older ones go when their
+# next import starts. An import within REUSE_BEFORE_IMPORT of their last
+# one reuses that backup (it was made before both), so saving imports over
+# and over doesn't copy the database each time.
 KEEP_BEFORE_IMPORT = 3
+REUSE_BEFORE_IMPORT = timedelta(minutes=10)
+# A backup's manifest is a few hundred bytes; its database, without the
+# lists and IGDB tables, a few MB. Past these it's not one of ours (or a zip
+# bomb), and its database is never unpacked past the disk's free space.
+MAX_MANIFEST = 64 * 1024
+MAX_DB = 8 * 1024**3
+KEEP_FREE = 256 * 1024**2
 # Held by a restore and by an import's backup and save, so an import never
 # writes while a restore puts another database in place.
 RESTORE_LOCK = threading.Lock()
@@ -122,11 +132,14 @@ def _counts(con: sqlite3.Connection) -> dict:
     return out
 
 
-def make(kind: str = "manual", source: Path | None = None, version: str | None = None) -> dict:
+def make(
+    kind: str = "manual", source: Path | None = None, version: str | None = None, by: int | None = None
+) -> dict:
     """Make a backup now. Returns what ``info`` says about it. ``source``
     is the database to back up (the live one unless named). A
     before-upgrade backup names ``version``, the version of The Vault that
-    last ran the database, in its file name and as its version."""
+    last ran the database, in its file name and as its version. ``by`` is
+    the profile whose import it comes before."""
     if kind not in KINDS:
         raise ValueError(kind)
     source = Path(source) if source is not None else settings.db_path
@@ -168,6 +181,8 @@ def make(kind: str = "manual", source: Path | None = None, version: str | None =
             "counts": counts,
             "left_out": list(LEAVE_OUT),
         }
+        if by is not None:
+            manifest["by"] = by
         part = work / "backup.zip"
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(MANIFEST, json.dumps(manifest, indent=2))
@@ -196,13 +211,28 @@ def info(path: Path) -> dict:
         out["created_at"] = stamp.isoformat()
     try:
         with zipfile.ZipFile(path) as zf:
-            manifest = json.loads(zf.read(MANIFEST))
-        if not isinstance(manifest, dict):
-            raise ValueError("not a manifest")
+            manifest = _manifest(zf)
         out.update({k: manifest.get(k, out[k]) for k in ("created_at", "version", "schema", "counts")})
-    except (OSError, KeyError, ValueError, RecursionError, zipfile.BadZipFile):
+        if isinstance(manifest.get("by"), int):
+            out["by"] = manifest["by"]
+    except (OSError, KeyError, ValueError, RecursionError, zipfile.BadZipFile, BackupError):
         out["problem"] = "Not a backup The Vault can read."
     return out
+
+
+def _manifest(zf: zipfile.ZipFile) -> dict:
+    """A backup's manifest, read no further than MAX_MANIFEST. Raises
+    KeyError when there's none, BackupError or ValueError when it's no manifest."""
+    if zf.getinfo(MANIFEST).file_size > MAX_MANIFEST:
+        raise BackupError(tr("This isn't a backup of The Vault."))
+    with zf.open(MANIFEST) as f:
+        raw = f.read(MAX_MANIFEST + 1)
+    if len(raw) > MAX_MANIFEST:
+        raise BackupError(tr("This isn't a backup of The Vault."))
+    manifest = json.loads(raw)
+    if not isinstance(manifest, dict):
+        raise ValueError("not a manifest")
+    return manifest
 
 
 def _order(path: Path) -> tuple[str, int]:
@@ -246,12 +276,34 @@ def prune(keep: int) -> list[str]:
 
 
 def prune_before_import() -> list[str]:
-    """Delete before-import backups beyond the newest few."""
+    """Delete each person's before-import backups beyond their newest few,
+    so one person's imports never take away the backup from before someone
+    else's. (Ones from before 0.10.0-beta.4 name nobody and count as one.)"""
     gone = []
-    for b in [b for b in list_all() if b["kind"] == "before-import"][KEEP_BEFORE_IMPORT:]:
-        if delete(b["name"]):
+    seen: dict[int | None, int] = {}
+    for b in [b for b in list_all() if b["kind"] == "before-import"]:
+        who = b.get("by")
+        seen[who] = seen.get(who, 0) + 1
+        if seen[who] > KEEP_BEFORE_IMPORT and delete(b["name"]):
             gone.append(b["name"])
     return gone
+
+
+def recent_before_import(by: int) -> dict | None:
+    """This person's before-import backup from the last few minutes, if any."""
+    since = utcnow() - REUSE_BEFORE_IMPORT
+    for b in list_all():
+        if b["kind"] != "before-import" or b.get("by") != by or not b.get("created_at"):
+            continue
+        try:
+            made = datetime.fromisoformat(b["created_at"])
+        except ValueError:
+            continue
+        if made.tzinfo is None:
+            made = made.replace(tzinfo=since.tzinfo)
+        if made >= since:
+            return b
+    return None
 
 
 def latest() -> dict | None:
@@ -282,6 +334,17 @@ def _check_db(path: Path) -> dict:
             raise BackupError(tr("The backup's database is damaged."))
         if not {"users", "settings"} <= tables:
             raise BackupError(tr("This isn't a backup of The Vault."))
+        # The Vault makes no triggers or views: one in a backup (someone
+        # else's, say) could undo changes made after the restore.
+        extra = con.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type IN ('trigger', 'view')"
+        ).fetchone()[0]
+        if extra:
+            raise BackupError(
+                tr(
+                    "The backup's database has parts The Vault never makes (triggers or views), so it can't be used."
+                )
+            )
         schema = con.execute("PRAGMA user_version").fetchone()[0]
         if schema > migrations.LATEST:
             raise BackupError(tr("A newer version of The Vault made this backup. Update The Vault first."))
@@ -294,44 +357,87 @@ def _check_db(path: Path) -> dict:
 
 
 def _unpack(path: Path, into: Path) -> Path:
+    """The backup's database, unpacked into ``into`` and checked. Never
+    unpacks past MAX_DB or the disk's free space (less KEEP_FREE), whatever
+    size the zip claims."""
     try:
         with zipfile.ZipFile(path) as zf:
             names = set(zf.namelist())
             if DB_NAME not in names or MANIFEST not in names:
                 raise BackupError(tr("This isn't a backup of The Vault."))
-            manifest = json.loads(zf.read(MANIFEST))
-            if not isinstance(manifest, dict) or manifest.get("app") != "The Vault":
+            manifest = _manifest(zf)
+            if manifest.get("app") != "The Vault":
                 raise BackupError(tr("This isn't a backup of The Vault."))
+            room = min(MAX_DB, shutil.disk_usage(into).free - KEEP_FREE)
+            if zf.getinfo(DB_NAME).file_size > room:
+                raise BackupError(tr("There isn't room on the disk to unpack this backup."))
             target = into / DB_NAME
             with zf.open(DB_NAME) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-    except (zipfile.BadZipFile, ValueError, RecursionError, OSError) as e:
+                written = 0
+                while chunk := src.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > room:
+                        raise BackupError(tr("There isn't room on the disk to unpack this backup."))
+                    dst.write(chunk)
+    except (zipfile.BadZipFile, ValueError, RecursionError, OSError, KeyError) as e:
         raise BackupError(tr("This isn't a backup of The Vault.")) from e
     _check_db(target)
     return target
 
 
-def save_upload(chunks) -> dict:
-    """Keep an uploaded backup in the folder after checking it. ``chunks``
-    is an iterable of bytes."""
-    path = _new_path("uploaded", utcnow())
-    work = Path(tempfile.mkdtemp(prefix="upload-", dir=folder()))
+def upload_folder() -> Path:
+    """A new folder for an upload as it comes in; save_upload removes it."""
+    return Path(tempfile.mkdtemp(prefix="upload-", dir=folder()))
+
+
+def save_upload(part: Path) -> dict:
+    """Keep an uploaded backup (the file ``part``, in a folder from
+    upload_folder) in the folder after checking it. The upload's folder
+    goes either way."""
+    work = part.parent
     try:
-        part = work / "upload.zip"
-        size = 0
-        with open(part, "wb") as f:
-            for chunk in chunks:
-                size += len(chunk)
-                if size > MAX_UPLOAD:
-                    raise BackupError(tr("That file is too big to be a backup."))
-                f.write(chunk)
+        if part.stat().st_size > MAX_UPLOAD:
+            raise BackupError(tr("That file is too big to be a backup."))
         _unpack(part, work)
         _private(part)
+        path = _new_path("uploaded", utcnow())
         os.replace(part, path)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     log.info("Backup uploaded: %s", path.name)
     return info(path)
+
+
+def _copy_db(source: Path, target: Path) -> None:
+    src = sqlite3.connect(source)
+    dst = sqlite3.connect(target, timeout=30)
+    try:
+        src.backup(dst)
+    finally:
+        src.close()
+        dst.close()
+
+
+def _put_back(name: str, work: Path) -> bool:
+    """Copy the database in backup ``name`` (just made) over the live one.
+    False when that failed too."""
+    from ..db import engine
+
+    path = path_of(name)
+    if path is None:
+        return False
+    back = work / "put-back"
+    back.mkdir(exist_ok=True)
+    try:
+        with zipfile.ZipFile(path) as zf, zf.open(DB_NAME) as src, open(back / DB_NAME, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        engine.dispose()
+        _copy_db(back / DB_NAME, settings.db_path)
+        migrations.upgrade(settings.db_path, backup=False)
+    except Exception:
+        log.exception("Putting the live database back failed; it is in the backup %s", name)
+        return False
+    return True
 
 
 def restore(name: str) -> dict:
@@ -346,28 +452,47 @@ def restore(name: str) -> dict:
     work = Path(tempfile.mkdtemp(prefix="restore-", dir=folder()))
     try:
         db_file = _unpack(path, work)
+        # Brought up to this version aside, so a step that fails leaves the
+        # live database as it is. No second backup: the chosen one is the
+        # copy from before this upgrade.
+        try:
+            migrations.upgrade(db_file, backup=False)
+        except migrations.StartProblem as e:
+            log.warning("Restore of %s stopped: its upgrade failed: %s", name, e)
+            raise BackupError(
+                tr("This backup couldn't be brought up to this version of The Vault. Nothing was changed.")
+            ) from e
         with RESTORE_LOCK, runner.exclusive():
             first = make("before-restore")
-            # The sign-ins live now: a restored one counts only if it is
-            # still one of these, so a sign-in ended since the backup (a
-            # lost phone signed out) doesn't come back.
+            # The sign-ins and API keys live now: a restored one counts only
+            # if it is still one of these, so a sign-in ended or a key
+            # revoked since the backup (a lost phone, a leaked key) doesn't
+            # come back.
             with SessionLocal() as db:
                 live = set(db.scalars(select(SignIn.sid_hash)))
-            src = sqlite3.connect(db_file)
-            dst = sqlite3.connect(settings.db_path, timeout=30)
-            try:
-                src.backup(dst)
-            finally:
-                src.close()
-                dst.close()
+                live_keys = set(db.scalars(select(ApiKey.key_hash)))
             engine.dispose()
-            # No second backup: the chosen one is the copy from before this upgrade.
-            migrations.upgrade(settings.db_path, backup=False)
+            failed: Exception | None = None
+            put_back = True
+            try:
+                _copy_db(db_file, settings.db_path)
+            except Exception as e:
+                # Half copied: put back the database from just before.
+                log.error("Restore of %s failed while copying; putting the live database back", name)
+                put_back = _put_back(first["name"], work)
+                failed = e
+            engine.dispose()
             with SessionLocal() as db:
-                ended = [i for i, h in db.execute(select(SignIn.id, SignIn.sid_hash)) if h not in live]
-                for at in range(0, len(ended), 500):
-                    db.execute(sql_delete(SignIn).where(SignIn.id.in_(ended[at : at + 500])))
-                db.commit()
+                if failed is None:
+                    ended = [i for i, h in db.execute(select(SignIn.id, SignIn.sid_hash)) if h not in live]
+                    for at in range(0, len(ended), 500):
+                        db.execute(sql_delete(SignIn).where(SignIn.id.in_(ended[at : at + 500])))
+                    gone = [
+                        i for i, h in db.execute(select(ApiKey.id, ApiKey.key_hash)) if h not in live_keys
+                    ]
+                    for at in range(0, len(gone), 500):
+                        db.execute(sql_delete(ApiKey).where(ApiKey.id.in_(gone[at : at + 500])))
+                    db.commit()
                 # Read the lists again: the backup has no game versions.
                 row = db.get(Setting, games.SEEN_KEY)
                 if row is not None:
@@ -375,7 +500,6 @@ def restore(name: str) -> dict:
                     db.commit()
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    log.warning("Backup restored: %s (the live database was saved first as %s)", name, first["name"])
     started = []
     if games.lists_dir() is not None:
         runner.start(games.SOURCE)
@@ -383,6 +507,20 @@ def restore(name: str) -> dict:
     if igdb.configured():
         runner.start(igdb.SOURCE)
         started.append(igdb.SOURCE)
+    if failed is not None and not put_back:
+        raise BackupError(
+            tr(
+                "The restore didn't finish, and putting back the database from before didn't work either. "
+                "Restore the backup {name} once the problem in the log is fixed.",
+                name=first["name"],
+            )
+        ) from failed
+    if failed is not None:
+        # Game versions and IGDB details aren't in backups: read again above.
+        raise BackupError(
+            tr("The restore didn't finish, so The Vault put back the database it had.")
+        ) from failed
+    log.warning("Backup restored: %s (the live database was saved first as %s)", name, first["name"])
     return {"restored": info(path), "backup_first": first, "reading_again": started}
 
 

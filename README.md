@@ -143,8 +143,10 @@ folder, free space, backups, the scheduled jobs and each reading. The open
 database or the data folder fails, for Docker's health check.
 
 **API:** an admin makes keys on Settings > API. A key is shown once; send it as the `X-Api-Key`
-header. It acts as the admin who made it, but can't make or revoke keys, change passwords, or
-upload and restore backups. A script can list, make and download backups with one. The API
+header. It acts as the admin who made it, but can't make or revoke keys, change passwords, add,
+change or remove users, change the connections, or upload, restore or delete backups. A user's
+keys stop working when their password is reset or they stop being an admin. A script can list,
+make and download backups with one. The API
 description is at `/openapi.json` for signed-in users and keys, and a copy is in
 [docs/openapi.json](docs/openapi.json).
 

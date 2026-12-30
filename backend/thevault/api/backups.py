@@ -8,6 +8,7 @@ copies elsewhere; uploading and restoring need a signed-in admin.
 from __future__ import annotations
 
 import logging
+import shutil
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -53,10 +54,12 @@ def back_up_now(admin: User = Depends(require_admin)) -> dict:
 
 
 @router.get("/{name}")
-def download_backup(name: str, _: User = Depends(require_admin)) -> FileResponse:
+def download_backup(name: str, admin: User = Depends(require_admin)) -> FileResponse:
     path = backups.path_of(name)
     if path is None:
         raise HTTPException(status_code=404, detail=tr("No such backup."))
+    # A backup holds every saved key and password hash: who took one is kept.
+    events.note("backup.download", by=admin, target=path.name)
     # Reviewed: backups.path_of picks the file from the backups folder's own listing,
     # so the name from the request never builds this path.
     # codeql[py/path-injection]
@@ -64,7 +67,7 @@ def download_backup(name: str, _: User = Depends(require_admin)) -> FileResponse
 
 
 @router.delete("/{name}", status_code=204)
-def delete_backup(name: str, admin: User = Depends(require_admin)) -> None:
+def delete_backup(name: str, admin: User = Depends(require_signed_in_admin)) -> None:
     if not backups.delete(name):
         raise HTTPException(status_code=404, detail=tr("No such backup."))
     events.note("backup.delete", by=admin, target=name)
@@ -73,18 +76,31 @@ def delete_backup(name: str, admin: User = Depends(require_admin)) -> None:
 # The file's own limit (backups.MAX_UPLOAD) answers first, in its own words.
 @router.post("/upload", status_code=201, max_body_size=backups.MAX_UPLOAD + 1024 * 1024)
 async def upload_backup(request: Request, admin: User = Depends(require_signed_in_admin)) -> dict:
-    """The file itself is the request body (Content-Type application/zip)."""
-    chunks = []
+    """The file itself is the request body (Content-Type application/zip).
+    It goes to disk as it comes, never whole into memory."""
+    work = await run_in_threadpool(backups.upload_folder)
+    part = work / "upload.zip"
     size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > backups.MAX_UPLOAD:
-            raise HTTPException(status_code=413, detail=tr("That file is too big to be a backup."))
-        chunks.append(chunk)
-    if not size:
-        raise HTTPException(status_code=400, detail=tr("Choose a backup file first."))
     try:
-        saved = await run_in_threadpool(backups.save_upload, chunks)
+        with open(part, "wb") as f:
+            pending = bytearray()
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > backups.MAX_UPLOAD:
+                    raise HTTPException(status_code=413, detail=tr("That file is too big to be a backup."))
+                pending += chunk
+                if len(pending) >= 4 * 1024 * 1024:
+                    await run_in_threadpool(f.write, bytes(pending))
+                    pending.clear()
+            if pending:
+                await run_in_threadpool(f.write, bytes(pending))
+        if not size:
+            raise HTTPException(status_code=400, detail=tr("Choose a backup file first."))
+    except BaseException:
+        await run_in_threadpool(shutil.rmtree, work, True)
+        raise
+    try:
+        saved = await run_in_threadpool(backups.save_upload, part)
     except backups.BackupError as e:
         raise HTTPException(status_code=400, detail=tr(str(e))) from e
     await run_in_threadpool(events.note, "backup.upload", by=admin, target=saved.get("name"))

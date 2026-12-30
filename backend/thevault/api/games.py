@@ -271,7 +271,7 @@ def igdb_out(db: Session, c: Console, g: Game) -> dict | None:
     pictures = igdb.pictures_on(db)
     return {
         "name": ig.name,
-        "url": ig.url,
+        "url": igdb.igdb_link(ig.url),
         "how": m.how,
         **{k: d.get(k) for k in ("summary", "storyline", "first_release", "scores")},
         **{

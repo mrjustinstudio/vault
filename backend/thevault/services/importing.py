@@ -23,12 +23,14 @@ from __future__ import annotations
 import csv
 import io
 import json
+import operator
 import re
 import time
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from itertools import accumulate, count
 from xml.parsers import expat
 
 import httpx
@@ -54,7 +56,7 @@ from ..models import (
 from ..sources import http as net
 from ..text import name_key
 from ..words import keep
-from . import marking, requesting
+from . import marking
 from .igdb import game_titles, loose_key, match_key
 
 # A CSV this big is about 100,000 games; bigger is not a game list.
@@ -184,8 +186,11 @@ _PLATFORM_ALIASES = {
     "xbox 360": "xbox360",
     "xbox one": "xboxone",
 }
-# A (USA), [!] or (Rev 1) at the end of a file-style name.
-_TAGS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]\s*$")
+# A (USA), [!] or (Rev 1) at the end of a file-style name. No brackets
+# inside, so a name of many brackets takes no longer than a plain one.
+_TAGS = re.compile(r"[\(\[][^\(\)\[\]]*[\)\]]\s*$")
+# No game's name is longer; a longer one matches nothing.
+MAX_NAME = 500
 # Characters a spreadsheet treats as the start of a formula.
 _FORMULA = ("=", "+", "-", "@", "\t", "\r")
 
@@ -409,7 +414,26 @@ _NOT_LAUNCHBOX = keep(
 )
 
 
+# A zip's list of files is read whole when it's opened; a zip of
+# LaunchBox's Platforms folder lists a few hundred.
+MAX_ZIP_ENTRIES = 5000
+MAX_ZIP_LIST = 1024 * 1024
+
+
+def _zip_too_long(data: bytes) -> bool:
+    """Whether the zip's list of files is longer than any LaunchBox zip's,
+    from its last record, before it is read (Python reads it whole)."""
+    end = data.rfind(b"PK\x05\x06", max(0, len(data) - 65_557))
+    if end < 0 or end + 22 > len(data):
+        return False  # not a zip: zipfile says so
+    entries = int.from_bytes(data[end + 10 : end + 12], "little")
+    listed = int.from_bytes(data[end + 12 : end + 16], "little")
+    return entries > MAX_ZIP_ENTRIES or listed > MAX_ZIP_LIST
+
+
 def read_launchbox_zip(data: bytes) -> list[Row]:
+    if _zip_too_long(data):
+        raise ListError(keep("That zip has too many files. Zip only LaunchBox's Data\\Platforms folder."))
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -653,7 +677,27 @@ ROMM_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 # The whole reading, however slowly an address answers.
 ROMM_DEADLINE = 300.0
 # One page of 1,000 games is about 3 MB; more than this is not RomM.
-ROMM_MAX_PAGE_BYTES = 32 * 1024 * 1024
+ROMM_MAX_PAGE_BYTES = 8 * 1024 * 1024
+# RomM's answers nest a few levels deep. Far deeper isn't RomM, and it's
+# turned down before it's read: Python 3.14 and later read JSON nested
+# millions deep, which takes a lot of memory for a moment.
+ROMM_MAX_DEPTH = 64
+# A JSON string, or one left open at the end; always matches from its
+# quote on, so the whole body is gone through once.
+_JSON_STRING = re.compile(rb'"(?:[^"\\]|\\.)*+"?', re.S)
+_NOT_BRACKETS = bytes(c for c in range(256) if c not in b"[]{}")
+_BRACKET_STEP = bytes.maketrans(b"[{]}", b"\x02\x02\x00\x00")
+
+
+def json_depth(body: bytes) -> int:
+    """How deep a JSON body's brackets go, leaving out any inside strings,
+    without reading it."""
+    brackets = _JSON_STRING.sub(b"", body).translate(None, _NOT_BRACKETS)
+    if not brackets:
+        return 0
+    # An opener counts 2 and a closer 0, so the running total less the
+    # number of brackets so far is the depth at each one.
+    return max(map(operator.sub, accumulate(brackets.translate(_BRACKET_STEP)), count(1)))
 
 
 _TOO_SLOW = keep("RomM took too long to answer. Try again, or check the address.")
@@ -694,8 +738,11 @@ def _romm_page(http: httpx.Client, offset: int, deadline: float) -> dict:
         raise RommError(
             keep("Couldn't reach RomM at that address. Check it, and that this server can reach it.")
         ) from None
+    body = b"".join(parts)
+    if json_depth(body) > ROMM_MAX_DEPTH:
+        raise RommError(keep("That address answered, but not like RomM. Check it and try again."))
     try:
-        page = json.loads(b"".join(parts))
+        page = json.loads(body)
     except (ValueError, RecursionError):
         # RecursionError: JSON nested far deeper than RomM's answers ever are.
         page = None
@@ -828,10 +875,12 @@ class Names:
                     self.loose[loose_key(k)].add(g.id)
 
     def find(self, name: str) -> set[int]:
+        if len(name) > MAX_NAME:
+            return set()
         tries = [name]
         bare = name
         while _TAGS.search(bare):
-            bare = _TAGS.sub("", bare)
+            bare = _TAGS.sub("", bare).rstrip()
         if bare and bare != name:
             tries.append(bare)
         for t in tries:
@@ -967,7 +1016,7 @@ def save(db: Session, user: User, items: list[Item]) -> dict:
             elif row.status == MARK_WANT and item.mark == MARK_OWN:
                 # As the I own this button does: take back a request still
                 # waiting in Requestarr, and forget it here.
-                requesting.cancel(user, row)
+                marking.cancel_later(db, row)
                 row.request_id = row.request_status = row.request_note = None
                 row.status = MARK_OWN
                 row.form = form

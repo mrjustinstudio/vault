@@ -189,6 +189,7 @@ def set_mark(
     g, c = _game(db, slug, game_slug)
     marking.apply(db, user, g, c, body.mark, body.form if "form" in body.model_fields_set else marking.KEEP)
     db.commit()
+    marking.send_later(db, user)
     return ownership(db, user, [g.id])[g.id]
 
 

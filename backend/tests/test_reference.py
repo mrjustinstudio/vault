@@ -321,3 +321,23 @@ def test_weekly_refresh_only_after_a_good_first_load():
     with SessionLocal() as db:
         _run(db, ok=False, age=timedelta(hours=2))
     assert runner.due("reference") is False
+
+
+def test_pictures_come_only_from_wikimedia_and_never_too_big(admin_client, wiki, monkeypatch):
+    """Part C: a picture's address is Wikimedia's picture server, and one
+    that's too big is refused as it arrives."""
+    from thevault.sources import commons
+
+    from . import fake_wiki
+
+    name = "NES-Console-Set.jpg"
+    url, *rest = fake_wiki.FILES[name]
+    monkeypatch.setitem(fake_wiki.FILES, name, ("https://elsewhere.example/nes.jpg", *rest))
+    run = load(admin_client)
+    assert f"Picture {name}: not on upload.wikimedia.org" in run["problems"]
+    assert wiki.calls["elsewhere.example"] == 0
+
+    monkeypatch.setitem(fake_wiki.FILES, name, (url, *rest))
+    monkeypatch.setattr(commons, "MAX_BYTES", 10)
+    run = load(admin_client)
+    assert f"Picture {name}: upload.wikimedia.org sent a file that's too big" in run["problems"]

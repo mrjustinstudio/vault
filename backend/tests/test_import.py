@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import csv
 import io
+import zipfile
+from datetime import timedelta
 
 from thevault import models
 from thevault.db import SessionLocal
@@ -358,12 +360,27 @@ def test_nothing_is_saved_without_a_backup(admin_client, monkeypatch):
     assert mine("Boss")["marks"] == {}
 
 
-def test_only_the_last_few_before_import_backups_are_kept(admin_client):
+def test_only_the_last_few_before_import_backups_are_kept_for_each_person(app, admin_client, monkeypatch):
     ids = add_games()
+    make_user(admin_client, "kid", must_change_password=False)
+    kid = sign_in(app, "kid", "first password 1")
+    one = {"items": [{"game_id": ids["smb"], "mark": "own"}]}
+    assert kid.post("/api/me/import/save", json=one).status_code == 200
+
+    def before_import():
+        return [b for b in admin_client.get("/api/backups").json()["backups"] if b["kind"] == "before-import"]
+
+    # Saved again within a few minutes: the backup from just before is used again.
+    first = admin_client.post("/api/me/import/save", json=one).json()["backup"]
+    assert admin_client.post("/api/me/import/save", json=one).json()["backup"] == first
+    assert len(before_import()) == 2
+    monkeypatch.setattr(backups, "REUSE_BEFORE_IMPORT", timedelta(0))
     for _ in range(backups.KEEP_BEFORE_IMPORT + 2):
-        admin_client.post("/api/me/import/save", json={"items": [{"game_id": ids["smb"], "mark": "own"}]})
-    kinds = [b["kind"] for b in admin_client.get("/api/backups").json()["backups"]]
-    assert kinds.count("before-import") == backups.KEEP_BEFORE_IMPORT
+        admin_client.post("/api/me/import/save", json=one)
+    # The admin's newest few, and the kid's own one is still there.
+    kept = before_import()
+    assert len(kept) == backups.KEEP_BEFORE_IMPORT + 1
+    assert sum(1 for b in kept if b.get("by") != kept[0]["by"]) == 1
 
 
 def test_each_person_imports_onto_their_own_profile(admin_client, app):
@@ -399,7 +416,7 @@ def test_a_long_list_is_read_in_pieces(admin_client, monkeypatch):
 def test_owning_a_wanted_game_takes_back_its_request(admin_client, monkeypatch):
     ids = add_games()
     taken_back = []
-    monkeypatch.setattr(requesting, "cancel", lambda user, mark: taken_back.append(mark.request_id))
+    monkeypatch.setattr(requesting, "cancel_id", lambda user, request_id: taken_back.append(request_id))
     with SessionLocal() as db:
         boss = db.query(models.User).filter_by(username="Boss").one()
         db.add(
@@ -505,3 +522,31 @@ def test_ratings_come_in_out_of_100_or_as_stars_and_fill_only_empty_ones(admin_c
     assert ratings("Boss")["smb"] == 70 and mine("Boss")["plays"]["smb"] == "played"
     bad = admin_client.post("/api/me/import/save", json={"items": [{"game_id": smb, "rating": 170}]})
     assert bad.status_code == 422
+
+
+def test_a_zip_listing_too_many_files_is_turned_down_before_it_is_opened(admin_client, monkeypatch):
+    """Part C: Python reads a zip's whole list of files when it opens one."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        for i in range(30):
+            zf.writestr(f"x/{i}.txt", b"")
+    monkeypatch.setattr(importing, "MAX_ZIP_ENTRIES", 20)
+    opened = []
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: opened.append(1))
+    r = admin_client.post("/api/me/import/preview", content=out.getvalue())
+    assert r.status_code == 400 and "too many files" in r.json()["detail"]
+    assert opened == []
+
+
+def test_a_name_made_of_brackets_is_quick():
+    import time
+
+    names = importing.Names([])
+    started = time.perf_counter()
+    for name in ("(" * 400, "(a)" * 160, " " * 400 + "x", "(a)" * 100_000):
+        assert names.find(name) == set()
+    assert time.perf_counter() - started < 1
+    bare = "Tetris (USA) [!]  "
+    while importing._TAGS.search(bare):
+        bare = importing._TAGS.sub("", bare).rstrip()
+    assert bare == "Tetris"

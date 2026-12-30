@@ -31,7 +31,7 @@ from .. import connections
 from ..auth import current_user, require_admin
 from ..db import get_session
 from ..models import RATING_MAX, Mark, Play, User
-from ..services import backups, events, importing
+from ..services import backups, events, importing, marking
 from ..words import tr
 from .bounds import IdField
 
@@ -64,8 +64,9 @@ def export_my_list(user: User = Depends(current_user), db: Session = Depends(get
 
 
 # One import is read at a time on the whole server, so many big files at
-# once can't use up its memory.
+# once can't use up its memory; and only a few are being sent at once.
 _reading = threading.Lock()
+_receiving = threading.BoundedSemaphore(3)
 
 
 @contextmanager
@@ -131,19 +132,24 @@ async def preview_import(
 ) -> dict:
     """The CSV file itself is the request body. Says which game each row
     is, which rows fit several (the person chooses) and which fit none."""
-    chunks = []
-    size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > importing.UPLOAD_MAX_BYTES:
-            raise HTTPException(status_code=413, detail=tr("That file is too big to be a game list."))
-        chunks.append(chunk)
-    if not size:
+    if not _receiving.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409, detail=tr("Another list is being read right now. Try again in a minute.")
+        )
+    try:
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > importing.UPLOAD_MAX_BYTES:
+                raise HTTPException(status_code=413, detail=tr("That file is too big to be a game list."))
+            data += chunk
+    finally:
+        _receiving.release()
+    if not data:
         raise HTTPException(status_code=400, detail=tr("Choose a CSV file first."))
-    # Taken only once the file is here, so a slow upload holds up nobody.
+    # Taken only once the file is here, so a slow upload holds up no reading.
     with _one_at_a_time():
         try:
-            return await run_in_threadpool(_preview, db, user, b"".join(chunks))
+            return await run_in_threadpool(_preview, db, user, data)
         except importing.TooBig as e:
             raise HTTPException(status_code=413, detail=tr(str(e))) from e
         except importing.ListError as e:
@@ -171,6 +177,8 @@ def preview_romm(
         raise HTTPException(
             status_code=422, detail=tr("The address should look like http://192.168.1.10:8080.")
         )
+    if connections.metadata_address(address):
+        raise HTTPException(status_code=422, detail=tr(connections.METADATA_ADDRESS))
     if not connections.KEY_RE.match(token):
         raise HTTPException(
             status_code=422, detail=tr("That doesn't look like a token. Paste it again, without spaces.")
@@ -219,15 +227,19 @@ def save_import(
             status_code=409, detail=tr("A restore is running. Try again when it has finished.")
         )
     try:
-        try:
-            made = backups.make("before-import")
-        except Exception as e:  # a full disk, or a folder that can't be written
-            log.warning("Backup before an import failed: %s", e)
-            raise HTTPException(
-                status_code=503,
-                detail=tr("A backup couldn't be made first, so nothing was added. Try again later."),
-            ) from e
-        backups.prune_before_import()
+        # One from this person's import a few minutes ago was made before
+        # this one too, so it's kept and used again.
+        made = backups.recent_before_import(user.id)
+        if made is None:
+            try:
+                made = backups.make("before-import", by=user.id)
+            except Exception as e:  # a full disk, or a folder that can't be written
+                log.warning("Backup before an import failed: %s", e)
+                raise HTTPException(
+                    status_code=503,
+                    detail=tr("A backup couldn't be made first, so nothing was added. Try again later."),
+                ) from e
+            backups.prune_before_import()
         counts = importing.save(
             db,
             user,
@@ -238,6 +250,8 @@ def save_import(
         )
     finally:
         backups.RESTORE_LOCK.release()
+    # Requests taken back (a want now owned), once the import is saved.
+    marking.send_later(db, user)
     events.note("account.import", by=user, target=str(counts["saved"]))
     log.info("Profile %s imported %s games (%s new)", user.id, len(items), counts["saved"])
     return {**counts, "backup": made.get("name")}

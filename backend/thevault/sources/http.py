@@ -63,13 +63,39 @@ def _wait_for(response: httpx.Response, attempt: int) -> float:
         return min(60.0, 5.0 * 2**attempt)
 
 
-def request(http: httpx.Client, method: str, url: str, **kwargs) -> httpx.Response:
-    """A request with retries on 429/5xx and network errors. Raises SourceError."""
+# Headers that described the answer as it was sent, not as read.
+_AS_SENT = frozenset({"content-encoding", "content-length", "transfer-encoding"})
+
+
+def _capped(http: httpx.Client, method: str, url: str, max_bytes: int, **kwargs) -> httpx.Response:
+    """The answer read a piece at a time and refused past ``max_bytes``,
+    without following redirects: for a file at an address another site gave."""
+    r = http.send(http.build_request(method, url, **kwargs), stream=True, follow_redirects=False)
+    try:
+        data = bytearray()
+        for chunk in r.iter_bytes():
+            data += chunk
+            if len(data) > max_bytes:
+                raise SourceError(f"{httpx.URL(url).host} sent a file that's too big")
+        headers = [(k, v) for k, v in r.headers.items() if k.lower() not in _AS_SENT]
+        return httpx.Response(r.status_code, headers=headers, content=bytes(data), request=r.request)
+    finally:
+        r.close()
+
+
+def request(
+    http: httpx.Client, method: str, url: str, *, max_bytes: int | None = None, **kwargs
+) -> httpx.Response:
+    """A request with retries on 429/5xx and network errors. Raises SourceError.
+    With ``max_bytes``, an answer longer than that is refused as it arrives."""
     host = httpx.URL(url).host
     last = ""
     for attempt in range(MAX_TRIES):
         try:
-            r = http.request(method, url, **kwargs)
+            if max_bytes is None:
+                r = http.request(method, url, **kwargs)
+            else:
+                r = _capped(http, method, url, max_bytes, **kwargs)
         except httpx.HTTPError as e:
             last = f"{host} couldn't be reached ({type(e).__name__})"
             sleep(min(60.0, 5.0 * 2**attempt))

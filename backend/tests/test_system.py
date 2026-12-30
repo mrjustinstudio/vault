@@ -11,7 +11,7 @@ def test_health_is_open(client):
     assert r.headers["X-Frame-Options"] == "DENY"
     assert r.headers["Cache-Control"] == "no-store"
     csp = r.headers["Content-Security-Policy"]
-    assert "default-src 'self'" in csp and "frame-ancestors 'none'" in csp
+    assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
 
 
 def test_status_names_the_app(admin_client):
@@ -56,6 +56,9 @@ def test_logs_are_for_admins_and_hide_secrets(app, admin_client):
 
 
 def test_reset_password_from_the_host(app, admin_client, capsys):
+    from .test_apikeys import with_key
+
+    key = admin_client.post("/api/api-keys", json={"name": "Script"}).json()["key"]
     assert reset_password("nobody") == 1
     assert reset_password("boss") == 0
     out = capsys.readouterr().out
@@ -63,6 +66,8 @@ def test_reset_password_from_the_host(app, admin_client, capsys):
     c = sign_in(app, "Boss", temp)
     assert c.get("/api/auth/status").json()["user"]["must_change_password"] is True
     assert admin_client.get("/api/system/status").status_code == 401  # old session ended
+    with with_key(app, key) as script:
+        assert script.get("/api/consoles").status_code == 401  # and the key
 
 
 def test_site_files_and_icons_are_served_signed_out(tmp_path, monkeypatch):

@@ -619,3 +619,71 @@ def test_status_shows_igdb(admin_client, fake):
     assert s["igdb"]["pictures"] is True
     assert s["igdb"]["cache"] == {"files": 0, "bytes": 0}
     assert s["totals"]["with_details"] == 0
+
+
+def test_saved_pictures_stop_at_a_size_and_each_is_fetched_once(admin_client, saved, monkeypatch):
+    """Part C: the oldest saved pictures go past the limit, two people
+    opening one picture at once fetch it once, and no .part file stays."""
+    import os
+    import threading
+    import time as clock
+
+    from thevault.sources import igdb as source
+
+    igdb.run()
+    admin_client.put("/api/data/igdb/pictures", json={"on": True})
+    monkeypatch.setattr(igdb, "_saved_bytes", None)
+    real = source.download_picture
+
+    def slow(size, image_id):
+        clock.sleep(0.2)
+        return real(size, image_id)
+
+    monkeypatch.setattr(source, "download_picture", slow)
+    url = "/api/pictures/igdb/cover_small/co1abc.jpg"
+    answers = []
+    both = [
+        threading.Thread(target=lambda: answers.append(admin_client.get(url).status_code)) for _ in range(2)
+    ]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join()
+    assert answers == [200, 200] and saved.calls["image"] == 1
+
+    first = igdb.cache_dir() / "cover_small" / "co1abc.jpg"
+    os.utime(first, (1, 1))  # saved long ago
+    stale = first.with_name("x.jpg.1.2.part")
+    stale.write_bytes(b"half")
+    os.utime(stale, (1, 1))
+    monkeypatch.setattr(igdb, "_saved_bytes", None)
+    monkeypatch.setattr(igdb, "CACHE_LIMIT", first.stat().st_size + 1)
+    assert admin_client.get("/api/pictures/igdb/cover_small/cotetris.jpg").status_code == 200
+    assert not first.exists() and not stale.exists()
+    assert (igdb.cache_dir() / "cover_small" / "cotetris.jpg").exists()
+
+
+def test_a_picture_that_cannot_be_saved_is_a_404(admin_client, saved, monkeypatch):
+    igdb.run()
+    admin_client.put("/api/data/igdb/pictures", json={"on": True})
+
+    def full(self, data):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(type(igdb.cache_dir()), "write_bytes", full)
+    assert admin_client.get("/api/pictures/igdb/cover_small/co1abc.jpg").status_code == 404
+    assert not [p for p in igdb.cache_dir().rglob("*.part")]
+
+
+def test_only_igdb_links_and_one_line_errors():
+    import httpx
+
+    from thevault.sources import igdb as source
+
+    assert igdb.igdb_link("https://www.igdb.com/games/tetris") == "https://www.igdb.com/games/tetris"
+    for bad in ("javascript:alert(1)", "https://www.igdb.com.example/x", "http://www.igdb.com/x", None, 5):
+        assert igdb.igdb_link(bad) is None
+    said = source._said(httpx.Response(400, text="bad\nERROR fake line\r\n\x1b[31m"))
+    assert said == "bad ERROR fake line [31m"
+    said = source._said(httpx.Response(400, json=[{"title": "Syntax\nError", "cause": "x"}]))
+    assert said == "Syntax Error x"

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import connections
-from ..auth import require_admin
+from ..auth import require_admin, require_signed_in_admin
 from ..db import get_session
 from ..models import User
 from ..services import events, igdb, library, requesting, runner
@@ -70,7 +70,7 @@ def read(_: User = Depends(require_admin)) -> dict:
 
 @router.put("/contact")
 def set_contact(
-    body: ContactIn, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+    body: ContactIn, admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)
 ) -> dict:
     value = " ".join((body.contact or "").split())
     # Reviewed: admins only, and ContactIn caps the value at 200 characters.
@@ -88,7 +88,7 @@ def set_contact(
 
 @router.put("/igdb")
 def save_igdb(
-    body: TwitchIn, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+    body: TwitchIn, admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)
 ) -> dict:
     """Check a Twitch app's Client ID and secret with Twitch and IGDB, keep
     them, and start reading game details."""
@@ -119,7 +119,7 @@ def save_igdb(
 
 
 @router.delete("/igdb")
-def forget_igdb(admin: User = Depends(require_admin), db: Session = Depends(get_session)) -> dict:
+def forget_igdb(admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)) -> dict:
     connections.forget(db, connections.IGDB)
     igdb_source.forget_signins()
     events.record(db, "connection.remove", by=admin, target="IGDB")
@@ -132,7 +132,7 @@ def forget_igdb(admin: User = Depends(require_admin), db: Session = Depends(get_
 def check_and_save(
     service: Service,
     body: ServiceIn,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_signed_in_admin),
     db: Session = Depends(get_session),
 ) -> dict:
     name = NAMES[service]
@@ -158,6 +158,8 @@ def check_and_save(
         raise HTTPException(
             status_code=422, detail=tr("The address should look like http://192.168.1.10:6502.")
         )
+    if connections.metadata_address(url):
+        raise HTTPException(status_code=422, detail=tr(connections.METADATA_ADDRESS))
     if not connections.KEY_RE.match(key):
         raise HTTPException(
             status_code=422, detail=tr("That doesn't look like a key. Paste it again, without spaces.")
@@ -181,7 +183,7 @@ def check_and_save(
 
 @router.delete("/{service}")
 def forget(
-    service: Service, admin: User = Depends(require_admin), db: Session = Depends(get_session)
+    service: Service, admin: User = Depends(require_signed_in_admin), db: Session = Depends(get_session)
 ) -> dict:
     connections.forget(db, service)
     events.record(db, "connection.remove", by=admin, target=NAMES[service])
