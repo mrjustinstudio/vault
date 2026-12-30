@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import math
 import re
 import secrets
 import sys
@@ -10,7 +9,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -252,23 +250,23 @@ def _cross_site_change(request: Request) -> bool:
     return request.headers.get("sec-fetch-site") in ("cross-site", "same-site")
 
 
-def _json_safe(value):
-    """``value`` with NaN and infinity written as words: JSON has neither,
-    so an answer holding one can't be written at all."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return repr(value)
-    if isinstance(value, dict):
-        return {k: _json_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(v) for v in value]
-    return value
-
-
 async def _odd_input(request: Request, exc: RequestValidationError) -> JSONResponse:
-    """FastAPI's own 422, made safe to write. Its answer repeats the input it
-    turned down, and Python reads "NaN" and 1e999 in a body as NaN and
-    infinity, which JSON can't hold: without this, those bodies answered 500."""
-    return JSONResponse({"detail": jsonable_encoder(_json_safe(exc.errors()))}, status_code=422)
+    """FastAPI's own 422, less the input it turned down (and its ``ctx``):
+    where, what and which kind of problem, nothing more. Repeating the input
+    answered 500 for NaN and 1e999 (Python reads them as NaN and infinity,
+    which JSON can't hold) and for input nested thousands deep (Python 3.15
+    reads it, and writing it back ran out of stack), and it sent back what
+    was typed, passwords included. Nothing reads ``input``: the pages and
+    the phone app only check that ``detail`` is a list."""
+    detail = [
+        {
+            "loc": [part if isinstance(part, (str, int)) else str(part) for part in error.get("loc", ())],
+            "msg": str(error.get("msg", "")),
+            "type": str(error.get("type", "")),
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 def create_app() -> FastAPI:
@@ -289,7 +287,8 @@ def create_app() -> FastAPI:
             "delete backups. An operation marked x-admin-only answers "
             "403 to a profile that isn't an admin. A request body over 1 MB answers 413; "
             "uploading a backup (2 GB), a game-list file (48 MB) and saving an imported list (16 MB) "
-            "have their own, bigger limits."
+            "have their own, bigger limits. A 422 lists each problem's loc, msg and type; it never "
+            "repeats the input it turned down."
         ),
         lifespan=lifespan,
         max_body_size=MAX_BODY,

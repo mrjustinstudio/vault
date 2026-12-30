@@ -23,10 +23,16 @@ it's in beta (0.x), a minor version may change how things work.
   "Just me" (how many play) and "Only me" (who's playing) are no longer the same word in French,
   Spanish, German and Portuguese.
 - A request with NaN, Infinity or a number too big to hold (like 1e999) in its body answered
-  500 on every route that takes one. Now it answers 422, like any other input it can't take.
+  500 on every route that takes one, and so did a body nested thousands deep on Python 3.15.
+  Now both answer 422, like any other input The Vault can't take.
+- An uploaded backup whose description is nested far deeper than The Vault's own is turned down
+  as not a backup before it's read, so it can't break the backups list.
 
 ### Changed
 
+- A 422 answer lists each problem's place, message and kind (`loc`, `msg`, `type`), and no
+  longer repeats the input it turned down (`input`, `ctx`), so what was typed, a password
+  included, isn't sent back. The website and the phone app never used them.
 - The API description says how big a request can be: a body over 1 MB answers 413, and
   uploading a backup (2 GB), a game-list file (48 MB) and saving an imported list (16 MB) have
   their own limits. The README and SECURITY.md describe 0.10's features and safeguards.

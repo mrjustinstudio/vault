@@ -6,6 +6,7 @@ import sqlite3
 import zipfile
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import select
 
 from thevault import __version__, migrations, models
@@ -377,3 +378,24 @@ def test_a_restore_whose_put_back_fails_too_says_which_backup_to_use(admin_clien
     assert r.status_code == 400
     detail = r.json()["detail"]
     assert "didn't work either" in detail and "before-restore" in detail
+
+
+def test_a_manifest_nested_far_deep_is_turned_down_before_it_is_read(admin_client, tmp_path, monkeypatch):
+    # Python 3.15 would read it and then fail writing the backups list; the
+    # depth is measured first, so json.loads never sees it, on any version.
+    good = admin_client.get(f"/api/backups/{admin_client.post('/api/backups').json()['name']}").content
+    with zipfile.ZipFile(io.BytesIO(good)) as zf:
+        db = zf.read("vault.db")
+    depth = 30_000
+    deep = '{"app": "The Vault", "counts": ' + "[" * depth + "]" * depth + "}"
+    assert len(deep) < backups.MAX_MANIFEST
+    bad = zip_with(tmp_path, {"backup.json": deep, "vault.db": db})
+    read = []
+    with monkeypatch.context() as m, zipfile.ZipFile(io.BytesIO(bad)) as zf:
+        m.setattr(backups.json, "loads", lambda raw: read.append(raw) or {})
+        with pytest.raises(ValueError, match="too deep"):
+            backups._manifest(zf)
+    assert not read
+    r = admin_client.post("/api/backups/upload", content=bad)
+    assert r.status_code == 400 and r.json()["detail"] == "This isn't a backup of The Vault."
+    assert admin_client.get("/api/backups").status_code == 200

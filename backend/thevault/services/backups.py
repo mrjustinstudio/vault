@@ -43,6 +43,7 @@ from sqlalchemy import select
 from .. import __version__, migrations
 from ..config import settings
 from ..models import ApiKey, Setting, SignIn, utcnow
+from ..text import json_depth
 from ..words import keep, tr
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,9 @@ REUSE_BEFORE_IMPORT = timedelta(minutes=10)
 # lists and IGDB tables, a few MB. Past these it's not one of ours (or a zip
 # bomb), and its database is never unpacked past the disk's free space.
 MAX_MANIFEST = 64 * 1024
+# The Vault's own manifests nest two deep (the counts). Far deeper isn't one,
+# and Python 3.15 would read it, then fail to write the backups list.
+MAX_MANIFEST_DEPTH = 8
 MAX_DB = 8 * 1024**3
 KEEP_FREE = 256 * 1024**2
 # Held by a restore and by an import's backup and save, so an import never
@@ -229,6 +233,8 @@ def _manifest(zf: zipfile.ZipFile) -> dict:
         raw = f.read(MAX_MANIFEST + 1)
     if len(raw) > MAX_MANIFEST:
         raise BackupError(tr("This isn't a backup of The Vault."))
+    if json_depth(raw) > MAX_MANIFEST_DEPTH:
+        raise ValueError("not a manifest: nested too deep")
     manifest = json.loads(raw)
     if not isinstance(manifest, dict):
         raise ValueError("not a manifest")

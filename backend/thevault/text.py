@@ -2,10 +2,29 @@
 
 from __future__ import annotations
 
+import operator
 import re
 import unicodedata
+from itertools import accumulate, count
 
 _NOT_WORD = re.compile(r"[^a-z0-9]+")
+# A JSON string, or one left open at the end; always matches from its
+# quote on, so the whole body is gone through once.
+_JSON_STRING = re.compile(rb'"(?:[^"\\]|\\.)*+"?', re.S)
+_NOT_BRACKETS = bytes(c for c in range(256) if c not in b"[]{}")
+_BRACKET_STEP = bytes.maketrans(b"[{]}", b"\x02\x02\x00\x00")
+
+
+def json_depth(body: bytes) -> int:
+    """How deep a JSON body's brackets go, leaving out any inside strings,
+    without reading it. Python 3.14 and later read JSON nested millions
+    deep, so what comes from outside is measured before it's read."""
+    brackets = _JSON_STRING.sub(b"", body).translate(None, _NOT_BRACKETS)
+    if not brackets:
+        return 0
+    # An opener counts 2 and a closer 0, so the running total less the
+    # number of brackets so far is the depth at each one.
+    return max(map(operator.sub, accumulate(brackets.translate(_BRACKET_STEP)), count(1)))
 
 
 def slugify(text: str, limit: int = 120) -> str:

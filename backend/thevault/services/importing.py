@@ -23,14 +23,12 @@ from __future__ import annotations
 import csv
 import io
 import json
-import operator
 import re
 import time
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from itertools import accumulate, count
 from xml.parsers import expat
 
 import httpx
@@ -54,7 +52,7 @@ from ..models import (
     User,
 )
 from ..sources import http as net
-from ..text import name_key
+from ..text import json_depth, name_key
 from ..words import keep
 from . import marking
 from .igdb import game_titles, loose_key, match_key
@@ -682,24 +680,6 @@ ROMM_MAX_PAGE_BYTES = 8 * 1024 * 1024
 # turned down before it's read: Python 3.14 and later read JSON nested
 # millions deep, which takes a lot of memory for a moment.
 ROMM_MAX_DEPTH = 64
-# A JSON string, or one left open at the end; always matches from its
-# quote on, so the whole body is gone through once.
-_JSON_STRING = re.compile(rb'"(?:[^"\\]|\\.)*+"?', re.S)
-_NOT_BRACKETS = bytes(c for c in range(256) if c not in b"[]{}")
-_BRACKET_STEP = bytes.maketrans(b"[{]}", b"\x02\x02\x00\x00")
-
-
-def json_depth(body: bytes) -> int:
-    """How deep a JSON body's brackets go, leaving out any inside strings,
-    without reading it."""
-    brackets = _JSON_STRING.sub(b"", body).translate(None, _NOT_BRACKETS)
-    if not brackets:
-        return 0
-    # An opener counts 2 and a closer 0, so the running total less the
-    # number of brackets so far is the depth at each one.
-    return max(map(operator.sub, accumulate(brackets.translate(_BRACKET_STEP)), count(1)))
-
-
 _TOO_SLOW = keep("RomM took too long to answer. Try again, or check the address.")
 
 

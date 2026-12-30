@@ -11,14 +11,16 @@ Nothing reaches the internet: every outside call fails as it would on a
 copy with no way out.
 """
 
+import asyncio
 import json
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
 import pytest
+from fastapi.exceptions import RequestValidationError
 
-from thevault import models
+from thevault import main, models
 from thevault.api import system as system_api
 from thevault.db import SessionLocal
 from thevault.sources import http as net
@@ -295,9 +297,44 @@ def test_the_routes_the_scan_leaves_out_are_tried_here():
 
 
 def test_nan_and_infinity_in_a_body_answer_422(admin_client):
-    # Python reads both from JSON, and FastAPI's 422 repeats the input: JSON
-    # can't hold NaN or infinity, so the answer couldn't be written (a 500).
+    # Python reads both from JSON, and FastAPI's own 422 repeated the input:
+    # JSON can't hold NaN or infinity, so the answer couldn't be written (a 500).
     for raw in (b'{"name": NaN}', b'{"name": 1e999}', b'{"name": -Infinity}'):
         r = admin_client.post("/api/api-keys", content=raw, headers={"Content-Type": "application/json"})
         assert r.status_code == 422, (raw, r.status_code, r.text)
         assert r.json()["detail"], raw
+
+
+def _nested(depth: int) -> list:
+    deep: list = []
+    for _ in range(depth):
+        deep = [deep]
+    return deep
+
+
+def test_a_422_is_written_whatever_the_input_was():
+    # Called directly, so it doesn't matter how deep this Python's JSON
+    # reader goes: 3.15 reads 50,000 deep, and writing it back ran out of
+    # stack. The answer never repeats the input, so nothing is walked.
+    for odd in (_nested(50_000), float("nan"), float("inf"), b"\xff\xfe", {"a": _nested(50_000)}):
+        error = {
+            "loc": ("body", "name"),
+            "msg": "Input should be a valid string",
+            "type": "string_type",
+            "input": odd,
+            "ctx": {"error": ValueError("odd"), "deep": odd},
+        }
+        r = asyncio.run(main._odd_input(None, RequestValidationError([error])))
+        assert r.status_code == 422
+        assert json.loads(r.body) == {
+            "detail": [
+                {"loc": ["body", "name"], "msg": "Input should be a valid string", "type": "string_type"}
+            ]
+        }
+
+
+def test_a_422_never_sends_back_what_was_typed(admin_client):
+    r = admin_client.post("/api/users", json={"username": "kid", "password": ["a secret word"]})
+    assert r.status_code == 422
+    assert "a secret word" not in r.text
+    assert all(set(e) == {"loc", "msg", "type"} for e in r.json()["detail"])
