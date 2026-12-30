@@ -53,6 +53,12 @@ CSP = (
 # would be kept in memory. Bigger ones get 413.
 MAX_BODY = 1024 * 1024
 
+WIDE_PROXIES = (
+    "THEVAULT_TRUSTED_PROXIES trusts %s (%s addresses): anything connecting from there "
+    "can choose the visitor address The Vault sees. Set it to your reverse proxy's own "
+    "address instead."
+)
+
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -83,13 +89,11 @@ async def lifespan(app: FastAPI):
 
 def _first_start_notes() -> None:
     for entry, count in wide_proxy_ranges(settings.trusted_proxies):
-        log.warning(
-            "THEVAULT_TRUSTED_PROXIES trusts %s (%s addresses): anything connecting from there "
-            "can choose the visitor address The Vault sees. Set it to your reverse proxy's own "
-            "address instead.",
-            entry,
-            count,
-        )
+        # Reviewed: entry is an address range from THEVAULT_TRUSTED_PROXIES (such as
+        # 10.0.0.0/8) and count how many addresses it covers. Neither is a password,
+        # key or token; the server's owner is told so they can narrow the setting.
+        # codeql[py/clear-text-logging-sensitive-data]
+        log.warning(WIDE_PROXIES, entry, count)
     with SessionLocal() as db:
         if not db.scalar(select(func.count()).select_from(User)):
             setup_code.announce()
