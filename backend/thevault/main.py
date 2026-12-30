@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import re
 import secrets
 import sys
@@ -9,6 +10,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.staticfiles import StaticFiles
@@ -249,6 +252,25 @@ def _cross_site_change(request: Request) -> bool:
     return request.headers.get("sec-fetch-site") in ("cross-site", "same-site")
 
 
+def _json_safe(value):
+    """``value`` with NaN and infinity written as words: JSON has neither,
+    so an answer holding one can't be written at all."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+async def _odd_input(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's own 422, made safe to write. Its answer repeats the input it
+    turned down, and Python reads "NaN" and 1e999 in a body as NaN and
+    infinity, which JSON can't hold: without this, those bodies answered 500."""
+    return JSONResponse({"detail": jsonable_encoder(_json_safe(exc.errors()))}, status_code=422)
+
+
 def create_app() -> FastAPI:
     # A bad THEVAULT_URL_BASE stops the start here, with a message that says why.
     prefix = urlbase.base()
@@ -277,6 +299,7 @@ def create_app() -> FastAPI:
     )
     app.state.login_throttle = LoginThrottle()
     app.state.blocked = None
+    app.add_exception_handler(RequestValidationError, _odd_input)
 
     # Added before security_headers, so it sits inside it and its pages get
     # the same headers.

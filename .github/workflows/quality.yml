@@ -165,22 +165,40 @@ jobs:
       - name: Start a throwaway copy
         run: bash .github/scripts/start_copy.sh
       - name: Every route, signed in as the admin, must never answer 500
-        # Left out: restart (it would stop the copy), and sign out, delete my
-        # profile and resetting a user's password (on the admin itself it would
-        # end the session the rest of the run uses, and every later answer
-        # would be a quiet 401).
+        # Left out: restart (it would stop the copy), and every route that can
+        # end or weaken the run's own admin, so the rest isn't answered with a
+        # quiet 401: signing out (here or everywhere), ending a sign-in, the
+        # admin's own password, setup, signing in (it's also rate limited),
+        # deleting my profile, resetting a user's password, and changing a
+        # user (once the run has made a second admin, it could make the run's
+        # own a member). Removing a user stays in: no one can remove
+        # themselves. tests/test_odd_input.py gives all of these odd input.
+        # If Schemathesis still says sign-in failed, the job fails: the routes
+        # weren't really tried.
         run: |
+          set -o pipefail
           "$RUNNER_TEMP/st/bin/st" run docs/openapi.json \
             --url "$VAULT_URL" \
             --header "Cookie: vault_session=$VAULT_ADMIN_COOKIE" \
             --checks not_a_server_error \
             --exclude-path /api/system/restart \
             --exclude-path /api/auth/logout \
+            --exclude-path /api/auth/logout-everywhere \
+            --exclude-path '/api/auth/sign-ins/{sign_in_id}' \
+            --exclude-path /api/auth/password \
+            --exclude-path /api/auth/setup \
+            --exclude-path /api/auth/login \
             --exclude-path /api/me/delete \
             --exclude-path '/api/users/{user_id}/password' \
+            --exclude-name 'PATCH /api/users/{user_id}' \
             --max-examples 25 --workers 1 --seed 20261230 \
             --suppress-health-check all \
-            --report junit --report-dir "$RUNNER_TEMP/schemathesis"
+            --report junit --report-dir "$RUNNER_TEMP/schemathesis" \
+            2>&1 | tee "$RUNNER_TEMP/schemathesis.log"
+          if sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/schemathesis.log" | grep -q "Authentication failed"; then
+            echo "::error::Schemathesis says sign-in failed: routes answered only 401/403, so they weren't really tried."
+            exit 1
+          fi
       - name: Still up, and still signed in as the admin
         run: python3 .github/scripts/still_admin.py Schemathesis
       - name: The copy's log

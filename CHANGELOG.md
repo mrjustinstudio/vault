@@ -22,6 +22,8 @@ it's in beta (0.x), a minor version may change how things work.
   nous" everywhere, French request tags that agree with "le jeu" (Approuvé, Refusé), and Play's
   "Just me" (how many play) and "Only me" (who's playing) are no longer the same word in French,
   Spanish, German and Portuguese.
+- A request with NaN, Infinity or a number too big to hold (like 1e999) in its body answered
+  500 on every route that takes one. Now it answers 422, like any other input it can't take.
 
 ### Changed
 
@@ -32,6 +34,9 @@ it's in beta (0.x), a minor version may change how things work.
   passing, and the Schemathesis and ZAP checks make sure the copy they test is still up and
   still signed in as the admin when they finish (for ZAP, being signed out is a warning, as its
   crawler can click Sign out). The copy they test comes back by itself after a Restart.
+  Schemathesis leaves out every route that could sign its own admin out or take away its
+  admin role, and fails if it says sign-in failed; a backend test gives every route, those
+  included, odd input (wrong types, huge numbers, NUL, very long text) and expects no 500.
 
 ## 0.10.0-beta.4 (2026-12-30): fifth public beta
 
