@@ -46,7 +46,12 @@ def test_set_change_and_clear_a_play_status(admin_client):
     add_games()
     r = play(admin_client, "zelda", status="finished", started_on="2026-12-01", finished_on="2026-12-20")
     assert r.status_code == 200
-    assert r.json()["play"] == {"status": "finished", "started_on": "2026-12-01", "finished_on": "2026-12-20"}
+    assert r.json()["play"] == {
+        "status": "finished",
+        "started_on": "2026-12-01",
+        "finished_on": "2026-12-20",
+        "rating": None,
+    }
     # Own/want stay apart from it.
     assert r.json()["mark"] is None
 
@@ -54,7 +59,12 @@ def test_set_change_and_clear_a_play_status(admin_client):
     assert page["play"]["status"] == "finished"
 
     r = play(admin_client, "zelda", status="playing", started_on="2026-12-21")
-    assert r.json()["play"] == {"status": "playing", "started_on": "2026-12-21", "finished_on": None}
+    assert r.json()["play"] == {
+        "status": "playing",
+        "started_on": "2026-12-21",
+        "finished_on": None,
+        "rating": None,
+    }
     with SessionLocal() as db:
         assert db.query(models.Play).count() == 1
 

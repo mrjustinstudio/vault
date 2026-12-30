@@ -9,11 +9,14 @@ import { PosterGrid, ViewSwitch } from '../posters.jsx';
 import { useGameView } from '../useGameView.js';
 import { EmptyState, Loading } from '../states.jsx';
 import { MyGamesIcon } from '../icons.jsx';
+import { RatingShown } from '../controllers.jsx';
+import { styleFor } from '../controllerShapes.js';
+import { useUser } from '../user.js';
 
 // Your collection, your wishlist and where you are with games, console by
 // console.
 
-const LISTS = [['own', N('Owned')], ['want', N('Wanted')], ...PLAY];
+const LISTS = [['own', N('Owned')], ['want', N('Wanted')], ...PLAY, ['rated', N('Rated')]];
 
 function path(which, consoleSlug, offset) {
   const params = new URLSearchParams({ list: which });
@@ -23,9 +26,11 @@ function path(which, consoleSlug, offset) {
 }
 
 // How many games are on a list: Owned and Wanted, then the play lists.
-const listCount = (page, id) => page.mark_counts?.[id] ?? page.play_counts?.[id] ?? 0;
+const listCount = (page, id) =>
+  id === 'rated' ? (page.rated_count ?? 0) : (page.mark_counts?.[id] ?? page.play_counts?.[id] ?? 0);
 
 export default function MyGames() {
+  const user = useUser();
   const [view, setView] = useGameView();
   const [which, setWhich] = useState('own');
   const [consoleSlug, setConsole] = useState(null);
@@ -63,9 +68,14 @@ export default function MyGames() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <p className="shelfmark">{t('Yours')}</p>
-        <h1 className="mt-1 text-2xl font-semibold">{t('My games')}</h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="shelfmark">{t('Yours')}</p>
+          <h1 className="mt-1 text-2xl font-semibold">{t('My games')}</h1>
+        </div>
+        <Link to="/rate" className="btn-quiet">
+          {t('Rate games you know')}
+        </Link>
       </div>
 
       <div role="group" aria-label={t('Which list')} className="flex flex-wrap gap-2">
@@ -127,7 +137,19 @@ export default function MyGames() {
         </div>
       )}
 
-      {loaded && page.total === 0 && (
+      {loaded && page.total === 0 && which === 'rated' && (
+        <EmptyState
+          icon={MyGamesIcon}
+          action={
+            <Link to="/rate" className="btn">
+              {t('Rate games you know')}
+            </Link>
+          }
+        >
+          {t('Nothing rated yet. Rate a game on its page, or rate a few you know in a minute.')}
+        </EmptyState>
+      )}
+      {loaded && page.total === 0 && which !== 'rated' && (
         <EmptyState
           icon={MyGamesIcon}
           action={
@@ -154,7 +176,11 @@ export default function MyGames() {
         <PosterGrid
           games={page.games}
           linkFor={(g) => `/consoles/${g.console.slug}/games/${g.slug}`}
-          under={(g) => [g.console.short_name, g.variant].filter(Boolean).join(' · ')}
+          under={(g) =>
+            [g.console.short_name, g.variant, g.play?.rating != null && t('{n} out of 100', { n: g.play.rating })]
+              .filter(Boolean)
+              .join(' · ')
+          }
         />
       )}
       {loaded && page.games.length > 0 && view === 'list' && (
@@ -165,12 +191,15 @@ export default function MyGames() {
                 to={`/consoles/${g.console.slug}/games/${g.slug}`}
                 className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-raised"
               >
-                <span>
+                <span className="min-w-0">
                   {g.title}
                   {g.variant && <span className="ml-2 text-xs text-muted">{g.variant}</span>}
+                  {g.play?.rating != null && (
+                    <RatingShown rating={g.play.rating} style={styleFor(user, g.console.slug)} size={14} className="ml-2 align-middle" />
+                  )}
                 </span>
                 <span className="flex shrink-0 flex-wrap justify-end gap-1">
-                  <OwnTags g={g} />
+                  <OwnTags g={g} rating={false} />
                   <Tag title={g.console.name}>{g.console.short_name}</Tag>
                   {g.regions.map((r) => (
                     <Tag key={r} title={AREAS[r]}>

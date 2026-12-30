@@ -3,6 +3,161 @@
 All notable changes to The Vault. Versions follow [Semantic Versioning](https://semver.org); while
 it's in beta (0.x), a minor version may change how things work.
 
+## 0.10.0-beta.3 (2026-12-30): fourth public beta
+
+### Security
+
+- No request over 1 MB is read any more. Before, anyone who could reach The Vault, signed in or
+  not, could send one of any size to the sign-in page and it was kept in memory, which could
+  use it all up and stop The Vault. The backup upload, game-list files and saving an imported
+  list keep their own bigger limits. This affects 0.9.0 to 0.10.0-beta.2 (0.9.1 fixes it for
+  0.9.0). Advisory GHSA-2xfr-mxv5-rgjc.
+  What to do: update to 0.10.0-beta.3 (or 0.9.1 on 0.9.0). Until you can, don't let The Vault be
+  reached from outside your home network.
+- On Settings > Connections, changing only Arcadarr's or Requestarr's address sent the saved key
+  to the new address, where whoever runs it could read it. Now a new address needs the key
+  pasted again, and the new address isn't contacted until then. A saved key is only ever sent to
+  the address it was saved with. This affects 0.9.0 to 0.10.0-beta.2 (0.9.1 fixes it for 0.9.0).
+  What to do: update. If you changed one of those addresses before updating, make a new key in
+  that app and paste it.
+- A page of another site (including the other apps on the same server name) could make changes
+  with your sign-in, since the browser sends the sign-in cookie to sibling addresses. Now a change
+  the browser says came from another site is refused. Your own pages, scripts with an API key and
+  phone apps aren't affected. This affects 0.9.0 to 0.10.0-beta.2 (0.9.1 fixes it for 0.9.0).
+  What to do: update.
+
+### Added
+
+- Do we already own this? (new page in the menu), for checking a game in a shop: type its name
+  and each game found says in big letters whether it's on your shelf and, separately, whether
+  it's on the server. Owning it as a file never counts as the shelf. Each card shows the console,
+  the versions the lists know (regions, revisions, serials), and whether someone here wants it:
+  an admin sees who, anyone else only that someone does. One tap marks it as on your shelf, or
+  as wanted. New API: `GET /api/own`.
+- An API for phone apps, so a search can work in a shop without a connection (The Vault's own
+  phone app comes in a later release):
+  `GET /api/catalog/compact` (every game in a few fields, about 610 KB compressed),
+  `GET /api/server/games`, `GET /api/games/{id}`, `GET /api/me/marks` (all of them, or what
+  changed since a time, including marks taken off) and `POST /api/me/marks/sync` (marks made
+  offline, each with the time it was made; the last change made wins, and the answer lists the
+  ones that lost). The two big lists have an ETag, so a phone downloads them only when they
+  changed. All work with a sign-in or an API key. The phone app signs in with your user name and
+  password, as the website does: `POST /api/auth/login` with `"token": true` gives a token to send
+  as `Authorization: Bearer` instead of a cookie, and `GET /api/auth/status` gives a fresh one each
+  time the app opens, so a phone opened at least once a month stays signed in. Signing out, a new
+  password and an admin turning someone off sign phones out too, and each phone shows on My
+  account under "Where you're signed in".
+- Your own ratings, 0 to 100, drawn as five controllers: tap one for 20, 40, 60, 80 or 100, tap
+  it again for the half below, or use the slider for the exact number. Clear takes a rating
+  away (no rating is not a zero). Ratings are private, like play status. They show on game
+  pages, as a tag in every list, and on a new Rated list on My games, best first. IGDB's scores
+  stay apart, under "Scores on IGDB".
+- Played, a fifth play status, for a game you played without saying more. Rating a game with no
+  status marks it Played, and a rated game keeps a status until its rating goes.
+- Rate games you know (from My games): well-known games from the consoles you pick, to rate a
+  few in a minute. Games you rated or skipped ("I haven't played it") don't come again, and
+  skipped ones can be brought back.
+- On My account, Ratings: draw your ratings with one of ten controllers of our own (joystick,
+  keypad and disc, flat pad, rounded pad, three-handled pad, pad with side-by-side sticks, pad
+  with offset sticks, motion remote, handheld, keyboard and mouse), or "Match the console" (the
+  default). Also "Share my ratings
+  with everyone here": a game's page then shows "Our house", the average of everyone who shares
+  and how many people that is.
+- Lists brought in and Export my list carry ratings: a `rating` column (also `UserScore`, as
+  Playnite names it) out of 100, or written like `4/5` or `8/10`. A rating alone brings the game
+  as Played. A rating from a file fills one you hadn't given and never changes yours. Playnite's
+  "Played" now comes in as Played. Export my data has ratings, your rating settings and the games
+  you set aside. New API: `PUT /api/consoles/{slug}/games/{game}/rating`, `GET /api/rate/known`,
+  `PUT /api/consoles/{slug}/games/{game}/hide`, `DELETE /api/rate/skipped`,
+  `PUT /api/me/controller-style`, `PUT /api/me/share-ratings`.
+- For you (new page in the menu): suggestions from your own ratings, each saying why ("Because
+  you gave Chrono Trigger 100 · the same developer: Square"). "For you" is games someone here has,
+  on a shelf or on the server, that you haven't played; "Worth looking for" is games nobody here
+  has yet, with I want this on each. A high rating votes for the game's series, developer,
+  genres, themes and the games IGDB calls similar; a low rating or Dropped votes against. Games
+  you've played (on any console, including ports and remakes) are left out, and "Not for me"
+  sets one aside (they can be brought back). Under five ratings, the page says so and shows the
+  games players rate best (a high score from only a few ratings, critics or players, counts for
+  less in that order, as on Lists). With others picking together, a game has to suit everyone whose taste
+  counts (people who share their ratings), and their ratings are never named. Of the others, only
+  what they own and have finished leaves games out, as on What should we play?; what they're
+  playing, dropped or played counts only if they share their ratings, and what they set aside as
+  Not for me never does. One copy of each game shows (the one for the consoles you have most
+  games on; a remaster of a port counts as the same game, a compilation of several stays its
+  own), and no series takes more than 3 places in each 24: the rest move down, never out.
+  Worked out on the
+  server: nothing about anyone's taste leaves it, and no outside service is asked. New API:
+  `GET /api/suggestions`, `DELETE /api/suggestions/not-for-me`.
+- Lists (new page in the menu, and links on every console page): the best of each console (best
+  score first, only games rated by at least 10 people, or 0, 25, 50 or 100), launch games (out on
+  the console's first day in North America, Europe or Japan, only when both days are known to the
+  day), Japan only, and games for four players. Each shows one copy of a game sold under several
+  titles, and can be narrowed to what we have. In the best list's order, a score from only a few
+  ratings counts for less, critics or not, so a few people's 95 doesn't top the list (the score
+  shown stays the same). On All consoles, a game on several consoles shows once, on the one that
+  had it first, with "Also on" links to the others; a port, remaster or edition IGDB lists as a
+  game of its own counts as the same game, a remake doesn't (launch games stay one per console).
+  So does a copy IGDB files under another game as its "parent" (Chrono Trigger on PlayStation and
+  DS, Resident Evil 4 on PlayStation 2) when both have the same name and nothing says it's a
+  remake, DLC or bundle; one with a name of its own, like Metal Gear Solid 3: Subsistence, stays
+  its own game. A handheld version of a home console game, port or parent alike, only counts as the
+  same game when it came out 3 or more years later or earlier (Chrono Trigger on the DS, 2008),
+  since one from the same years is often another game by another studio that IGDB still calls a
+  port (SSX Tricky on the Game Boy Advance); with a year missing it stays its own game, and Game
+  Gear and Master System versions, which share their hardware, join as any other. A handheld game
+  never joins two home games together, and games kept apart are never brought together through a
+  third one.
+  New API: `GET /api/lists`, `GET /api/lists/{kind}`.
+- Bring my games from LaunchBox and RomM. LaunchBox: choose a file from its Data\Platforms folder, or
+  a zip of that folder; each game comes as owned (a file), Completed as finished, its stars (0 to 5)
+  as your rating, and a game it says was played as played. RomM: give its address and a client token
+  (roms.read and roms.user.read); each game comes as owned (a file) with your status and rating
+  (0 to 10) from RomM, matched by IGDB id first. The token is used for that one reading and is
+  never kept. Reading a RomM is for admins, since the server visits the address given. Both go
+  through the same preview as a CSV file. One list is read at a time, and a LaunchBox file is read
+  a piece at a time, so a big one can't use up the server's memory; a file with thousands of
+  made-up tag or attribute names, hundreds of fields in one game, or one tag or comment over
+  1 MB isn't a LaunchBox file and is refused. New API: `POST /api/me/import/romm`;
+  `POST /api/me/import/preview` also takes LaunchBox files.
+- Signing out now ends the sign-in on the server, so a copy of the cookie stops working too. My
+  account has "Where you're signed in": every browser (and later phone) signed in to your profile,
+  shown only as its browser and system, with a Sign out button each, and "Sign out everywhere",
+  which keeps your password. A new password, an admin's reset and turning a profile off end every
+  sign-in. Upgrading (database version 10) signs everyone out once. New API:
+  `GET /api/auth/sign-ins`, `DELETE /api/auth/sign-ins/{id}`, `POST /api/auth/logout-everywhere`.
+
+### Changed
+
+- Console launch days: a built-in table fills the days Wikidata doesn't have, each checked
+  against the console's Wikipedia article and one more source, and corrects 12 wrong ones (the
+  Genesis said 1998 in North America). Where the sources agree only on the month or the year,
+  that is what's kept (the Neo Geo Pocket Color came out in Japan in March 1999, its first month
+  anywhere), and where they don't agree at all, the region is left out. Console pages say where a console was never sold, and offer Launch games only once a
+  launch day is known to the day. The days put the shelves in order and help tell a re-release
+  from a new game when matching IGDB, which is read again once after the update. New in the
+  API: `not_sold` and `launch_day` on `GET /api/consoles/{slug}`, and `consoles` on each game of
+  an All consoles list.
+- What should we play? with others added: the pick says "Picked for all of you", and a game one
+  of the others owns has a "Theirs" tag. "Owned" still means you own it, and the page says so.
+- Database schema 8 (forward only; a backup is made first): each mark keeps when it was last
+  changed and saved, and a mark taken off is remembered, for the phone app's sync. Marks made
+  before count as changed when they were made.
+- Database schema 9 (forward only; a backup is made first): a rating on each play status, each
+  person's rating controller and sharing choice, and games set aside (skipped on Rate games you
+  know, or Not for me on the suggestions).
+- The game facts are worked out again once after the upgrade (in the background, about a
+  minute): developers and series become filter tags too, for the suggestions.
+
+### Fixed
+
+- For you said "Until then, these are the games players rate best" over an empty list. It says it
+  now only when there are games to show.
+- Using an API key while the database was busy saving something else could wait 30 seconds, then
+  fail. The key's "last used" time is now noted only when that's quick, and later otherwise.
+- Copy diagnostics could hold up the server for seconds on a very long log line. A line is now
+  cut to 2,000 letters before names, addresses and keys are taken out (the word the cut goes
+  through is dropped, so no half of a key is left).
+
 ## 0.10.0-beta.2 (2026-12-30): third public beta
 
 ### Security
@@ -234,6 +389,31 @@ it's in beta (0.x), a minor version may change how things work.
   proxy, with pages, pictures, downloads, redirects, the API and the sign-in cookie all under
   it. The proxy may pass the sub-path on or strip it. Empty, the default, keeps the site's root.
   Settings > Status shows it when set.
+
+## 0.9.1 (2026-12-30): security fixes for 0.9.0
+
+Only security fixes, for anyone still on 0.9.0 (`:latest` until a stable 0.10 is out). No
+database change, nobody is signed out, nothing to do but update. The fix for a removed person's
+sign-in is also in 0.10.0-beta.2; the others come in the next 0.10 release.
+
+### Security
+
+- No request over 1 MB is read any more. Before, anyone who could reach The Vault, signed in or
+  not, could send one of any size to the sign-in page and it was kept in memory, which could
+  use it all up and stop The Vault. Everything The Vault takes is far smaller.
+- After a person was removed, a browser they were still signed in on could open the account of
+  the next person added (The Vault gives the new person the removed one's number). Every new
+  person now starts with a random session number, and for people added before this update, a
+  sign-in made before their account existed is refused.
+- A page of another site, including another app on the same server name or address, could make
+  some changes with your sign-in (sign you out, or have an admin start a data refresh), since
+  the browser sends the sign-in cookie to those addresses. Now a change the browser says came
+  from another site is refused. Your own pages and scripts aren't affected.
+- On Settings > Connections, changing only Arcadarr's or Requestarr's address sent the saved key
+  to the new address, where whoever runs it could read it. Now a new address needs the key
+  pasted again, and isn't contacted until then.
+- The image no longer carries pip, whose old copy of part of setuptools (CVE-2025-47273) security
+  scanners flag. Nothing in The Vault used it.
 
 ## 0.9.0 (2026-12-27): first public beta
 

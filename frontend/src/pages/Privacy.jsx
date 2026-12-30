@@ -8,6 +8,7 @@ const KEPT = [
   N('Your user name, the name shown for you, and whether you are an admin.'),
   N('Your password, only as a scrambled copy that can’t be turned back into the password.'),
   N('When your profile was made, when you last signed in, and when you last changed your password.'),
+  N('Where you’re signed in: for each browser or phone, only its browser and system names, when it signed in and when it was last used. Signing it out removes it.'),
   N('The games you marked as owned or wanted, and how each request in Requestarr stands.'),
   N('Your play status for each game, with the days you started and finished.'),
   N('Your Requestarr name, if an admin linked your profile to Requestarr.'),

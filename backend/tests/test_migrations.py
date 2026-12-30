@@ -71,6 +71,10 @@ def test_a_database_made_by_090_upgrades_with_everything_kept(tmp_path):
         ("own", None),
         ("want", "pending"),
     ]
+    # Marks from before step 8 were last changed and saved when they were made.
+    assert con.execute(
+        "SELECT changed_at = created_at AND saved_at = created_at FROM marks ORDER BY id"
+    ).fetchall() == [(1,), (1,)]
     assert con.execute("SELECT value FROM settings WHERE key = 'first_region'").fetchone() == ("eu",)
     for table, rows in {
         "games": 2,

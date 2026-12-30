@@ -12,9 +12,10 @@ import hashlib
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from .db import note_quietly
 from .models import ApiKey, User, utcnow
 
 HEADER = "X-Api-Key"
@@ -55,6 +56,6 @@ def user_for(db: Session, key: str) -> User | None:
     if last is not None and last.tzinfo is None:
         last = last.replace(tzinfo=now.tzinfo)
     if last is None or now - last > NOTE_USE_EVERY:
-        row.last_used_at = now
-        db.commit()
+        # Never holds up the request: skipped while the database is busy.
+        note_quietly(db, update(ApiKey).where(ApiKey.id == row.id).values(last_used_at=now))
     return user

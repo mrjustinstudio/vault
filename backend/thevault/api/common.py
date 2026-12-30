@@ -37,6 +37,9 @@ def user_out(u: User) -> dict:
         "is_active": u.is_active,
         "server_games_mine": u.counts_server_games,
         "pick_together": u.picks_together,
+        # None: match each game's console.
+        "controller_style": u.controller_style,
+        "share_ratings": u.shares_ratings,
         "requestarr_name": u.requestarr_name,
         "must_change_password": u.must_change_password,
         "language": u.language,

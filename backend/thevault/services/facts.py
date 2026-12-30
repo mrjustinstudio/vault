@@ -31,7 +31,8 @@ log = logging.getLogger(__name__)
 
 # Bump when anything below changes what ends up in the tables: the next start
 # rebuilds them all.
-FACTS_VERSION = 1
+# 2: developers and series as tags too, for the suggestions.
+FACTS_VERSION = 2
 VERSION_KEY = "facts_version"
 
 SINGLE = "Single player"
@@ -154,7 +155,13 @@ def work_out(data: dict, platforms: set[int]) -> tuple[dict, list[tuple[str, str
         "coop_players": coop_local,
     }
     tags: list[tuple[str, str]] = []
-    for kind, key in (("genre", "genres"), ("theme", "themes"), ("mode", "modes")):
+    for kind, key in (
+        ("genre", "genres"),
+        ("theme", "themes"),
+        ("mode", "modes"),
+        ("dev", "developers"),
+        ("series", "series"),
+    ):
         for name in data.get(key) or []:
             if isinstance(name, str) and name.strip() and (kind, name.strip()[:TAG_LENGTH]) not in tags:
                 tags.append((kind, name.strip()[:TAG_LENGTH]))

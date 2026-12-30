@@ -70,7 +70,8 @@ def delete_backup(name: str, admin: User = Depends(require_admin)) -> None:
     events.note("backup.delete", by=admin, target=name)
 
 
-@router.post("/upload", status_code=201)
+# The file's own limit (backups.MAX_UPLOAD) answers first, in its own words.
+@router.post("/upload", status_code=201, max_body_size=backups.MAX_UPLOAD + 1024 * 1024)
 async def upload_backup(request: Request, admin: User = Depends(require_signed_in_admin)) -> dict:
     """The file itself is the request body (Content-Type application/zip)."""
     chunks = []

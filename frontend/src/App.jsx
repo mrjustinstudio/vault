@@ -14,6 +14,9 @@ import {
   HomeIcon,
   MenuIcon,
   MyGamesIcon,
+  OwnIcon,
+  ForYouIcon,
+  ListsIcon,
   PlayIcon,
   UsersIcon,
   SearchIcon,
@@ -54,6 +57,10 @@ const GamePage = lazyPage(() => import('./pages/GamePage.jsx'));
 const Search = lazyPage(() => import('./pages/Search.jsx'));
 const MyGames = lazyPage(() => import('./pages/MyGames.jsx'));
 const Play = lazyPage(() => import('./pages/Play.jsx'));
+const Own = lazyPage(() => import('./pages/Own.jsx'));
+const Rate = lazyPage(() => import('./pages/Rate.jsx'));
+const ForYou = lazyPage(() => import('./pages/ForYou.jsx'));
+const Lists = lazyPage(() => import('./pages/Lists.jsx'));
 const Import = lazyPage(() => import('./pages/Import.jsx'));
 const Account = lazyPage(() => import('./pages/Account.jsx'));
 const SeriesPage = lazyPage(() => import('./pages/SeriesPage.jsx'));
@@ -102,8 +109,11 @@ function menuLinks(user, badge = 0) {
     { to: '/timeline', label: t('Timeline'), Icon: TimelineIcon },
     { to: '/consoles', label: t('Consoles'), Icon: ConsolesIcon },
     { to: '/search', label: t('Search'), Icon: SearchIcon },
+    { to: '/lists', label: t('Lists'), Icon: ListsIcon },
+    { to: '/own', label: t('Do we already own this?'), Icon: OwnIcon },
     { to: '/mine', label: t('My games'), Icon: MyGamesIcon },
     { to: '/play', label: t('What should we play?'), Icon: PlayIcon },
+    { to: '/for-you', label: t('For you'), Icon: ForYouIcon },
     { to: '/account', label: t('My account'), Icon: AccountIcon },
   ];
   const admin = user.is_admin
@@ -581,6 +591,10 @@ function VaultApp() {
                 />
                 <Route path="/mine" element={<MyGames />} />
                 <Route path="/play" element={<Play />} />
+                <Route path="/own" element={<Own />} />
+                <Route path="/rate" element={<Rate />} />
+                <Route path="/for-you" element={<ForYou />} />
+                <Route path="/lists" element={<Lists />} />
                 <Route path="/import" element={<Import />} />
                 <Route path="/credits" element={<Credits />} />
                 <Route path="/privacy" element={<Privacy />} />

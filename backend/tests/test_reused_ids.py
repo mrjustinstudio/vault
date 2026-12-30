@@ -64,6 +64,15 @@ def test_a_profile_an_admin_removed_cannot_open_the_next_admin(app, admin_client
     assert _who(sign_in(app, "new admin", "first password 1")) == "new admin"
 
 
+def _token(db, user_id: int, epoch: int, *, now: float | None = None) -> str:
+    """A cookie made by hand, with its sign-in kept on the server as
+    sessions.start keeps one."""
+    sid = f"hand-made-{user_id}-{epoch}-{now}"
+    db.add(models.SignIn(user_id=user_id, sid_hash=sessions._digest(sid)))
+    db.commit()
+    return sessions.make_token(db, user_id, epoch, sid, now=now)
+
+
 def test_a_profile_that_removed_itself_cannot_open_the_next_admin(app, admin_client):
     made = make_user(admin_client, "old friend", must_change_password=False)
     friend = sign_in(app, "old friend", "first password 1")
@@ -86,7 +95,7 @@ def test_a_profile_made_before_the_fix_turns_away_older_sign_ins(app, admin_clie
     with SessionLocal() as db:
         db.get(models.User, made["id"]).session_epoch = 0  # made before the fix
         db.commit()
-        kept = sessions.make_token(db, made["id"], 0, now=time.time() - 60)
+        kept = _token(db, made["id"], 0, now=time.time() - 60)
     assert admin_client.delete(f"/api/users/{made['id']}").status_code == 204
     # The next profile, the way they were made before the fix: same id, and 0.
     new = make_user(admin_client, "new admin", role="admin", must_change_password=False)
@@ -94,7 +103,7 @@ def test_a_profile_made_before_the_fix_turns_away_older_sign_ins(app, admin_clie
     with SessionLocal() as db:
         db.get(models.User, new["id"]).session_epoch = 0
         db.commit()
-        fresh = sessions.make_token(db, new["id"], 0)
+        fresh = _token(db, new["id"], 0)
 
     assert _who(_with_cookie(app, kept)) is None
     assert _who(_with_cookie(app, fresh)) == "new admin"
@@ -106,5 +115,5 @@ def test_new_profiles_need_no_clock(app, admin_client):
     made = make_user(admin_client, "sam", must_change_password=False)
     with SessionLocal() as db:
         epoch = db.get(models.User, made["id"]).session_epoch
-        token = sessions.make_token(db, made["id"], epoch, now=time.time() - 3600)
+        token = _token(db, made["id"], epoch, now=time.time() - 3600)
     assert _who(_with_cookie(app, token)) == "sam"

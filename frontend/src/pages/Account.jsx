@@ -7,6 +7,10 @@ import { LANGUAGES, browserLanguage, setLanguage, t } from '../i18n.js';
 import { SOURCE } from '../system.js';
 import ThemeChoice from '../ThemeChoice.jsx';
 import ChangePassword from './ChangePassword.jsx';
+import SignIns from './SignIns.jsx';
+import { Controller } from '../controllers.jsx';
+import { STYLE_LABEL } from '../ratings.js';
+import { STYLE_IDS } from '../controllerShapes.js';
 
 // Your own settings: light or dark on this device, your language, your
 // password, whether the server's games are yours, whether others can pick
@@ -134,7 +138,87 @@ function PickTogether({ user, onDone }) {
         <span>{t('Others here can pick games with you')}</span>
       </label>
       <p className="text-xs text-muted">
-        {t('On “What should we play?”, they could then work out which games you own or have finished. Turning it off counts at once.')}
+        {t('On “What should we play?” and For you, they could then work out which games you own or have finished. Turning it off counts at once.')}
+      </p>
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// How this person's ratings are drawn, and whether everyone here sees them
+// in "Our house". Each drawing is shown as it would look.
+function Ratings({ user, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const send = async (path, body) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(path, { method: 'PUT', body });
+      await onDone();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const chosen = user.controller_style || '';
+  const choices = [['', t('Match the console'), 'twin'], ...STYLE_IDS.map((id) => [id, STYLE_LABEL[id], id])];
+
+  return (
+    <section className="card max-w-xl space-y-3" aria-labelledby="ratings-title">
+      <h2 id="ratings-title" className="text-lg font-medium">
+        {t('Ratings')}
+      </h2>
+      <fieldset className="space-y-2">
+        <legend className="text-sm text-muted">{t('Draw my ratings with')}</legend>
+        <div className="grid gap-1 sm:grid-cols-2">
+          {choices.map(([id, name, look]) => (
+            <label key={id || 'match'} className="flex min-h-11 items-center gap-3 rounded-md px-2 hover:bg-raised">
+              <input
+                type="radio"
+                name="controller-style"
+                className="size-5"
+                checked={chosen === id}
+                disabled={busy}
+                onChange={() => send('/me/controller-style', { style: id || null })}
+              />
+              <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                {id ? (
+                  <>
+                    <Controller style={look} size={22} />
+                    <Controller style={look} state="half" size={22} />
+                  </>
+                ) : (
+                  <>
+                    <Controller style="flat" size={22} />
+                    <Controller style="handheld" size={22} />
+                  </>
+                )}
+              </span>
+              <span className="text-sm">{name}</span>
+            </label>
+          ))}
+        </div>
+        <p className="text-xs text-muted">{t('“Match the console” draws an old joystick for an old console, a handheld for a handheld, and so on.')}</p>
+      </fieldset>
+      <label className="flex min-h-11 items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1 size-5"
+          checked={Boolean(user.share_ratings)}
+          disabled={busy}
+          onChange={(e) => send('/me/share-ratings', { on: e.target.checked })}
+        />
+        <span>{t('Share my ratings with everyone here')}</span>
+      </label>
+      <p className="text-xs text-muted">
+        {t('A game’s page then shows “Our house”: the average rating of everyone who shares, and how many people that is. When only one or two people share, others can tell whose it is.')}
       </p>
       {error && (
         <p role="alert" className="text-sm text-danger">
@@ -245,8 +329,10 @@ export default function Account({ user, onDone, themeChoice, onThemeChoice }) {
         <h2 className="mb-4 text-lg font-medium">{t('Change my password')}</h2>
         <ChangePassword onDone={onDone} />
       </div>
+      <SignIns onDone={onDone} />
       <ServerGames user={user} onDone={onDone} />
       <PickTogether user={user} onDone={onDone} />
+      <Ratings user={user} onDone={onDone} />
       <YourData onDone={onDone} />
     </div>
   );

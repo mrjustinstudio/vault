@@ -48,6 +48,7 @@ def test_export_has_only_my_own_data(app, admin_client):
             "status": "finished",
             "started_on": "2026-12-01",
             "finished_on": "2026-12-20",
+            "rating": None,
             "updated_at": data["plays"][0]["updated_at"],
         }
     ]

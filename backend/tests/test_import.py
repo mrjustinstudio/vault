@@ -83,6 +83,7 @@ def save(c, rows: list[dict], choose: dict[int, int] | None = None):
                     "play": r["play"],
                     "started_on": r["started_on"],
                     "finished_on": r["finished_on"],
+                    "rating": r["rating"],
                 }
             )
     return c.post("/api/me/import/save", json={"items": items})
@@ -121,7 +122,9 @@ def test_the_example_file_matches_and_saves_on_my_profile(admin_client, monkeypa
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/csv")
     assert "attachment" in r.headers["content-disposition"]
-    assert r.text.startswith("\ufeffplatform,name,variant,mark,play_status,started_on,finished_on,form\r\n")
+    assert r.text.startswith(
+        "\ufeffplatform,name,variant,mark,play_status,started_on,finished_on,form,rating\r\n"
+    )
 
     p = preview(admin_client, r.text)
     assert p.status_code == 200
@@ -179,8 +182,9 @@ def test_a_list_from_another_app_is_owned_games(admin_client):
     ]
 
 
-def test_played_on_hold_and_incomplete_come_with_no_play_status(admin_client):
+def test_on_hold_and_incomplete_come_with_no_play_status_and_played_is_played(admin_client):
     # Backlog would say these are still to be played; none of ours fits, so none is set.
+    # Played is one of ours.
     add_games()
     text = (
         "Name;Platforms;CompletionStatus\n"
@@ -191,14 +195,14 @@ def test_played_on_hold_and_incomplete_come_with_no_play_status(admin_client):
     rows = preview(admin_client, text).json()["rows"]
     got = [(r["name"], r["state"], r["reason"], r["mark"], r["play"], r["said"]) for r in rows]
     assert got == [
-        ("Final Fantasy VII", "matched", "no_status", "own", None, "Played"),
+        ("Final Fantasy VII", "matched", None, "own", "played", None),
         ("Sonic the Hedgehog", "matched", "no_status", "own", None, "On Hold"),
         ("Super Mario Bros.", "matched", "no_status", "own", None, "incomplete"),
     ]
     assert save(admin_client, rows).json()["saved"] == 3
-    assert mine("Boss") == {"marks": {"ff7": "own", "sonic": "own", "smb": "own"}, "plays": {}}
+    assert mine("Boss") == {"marks": {"ff7": "own", "sonic": "own", "smb": "own"}, "plays": {"ff7": "played"}}
     # With an empty mark there's nothing left to add, so the row is left out.
-    left = preview(admin_client, "platform,name,mark,play_status\nNES,Super Mario Bros.,,Played\n").json()
+    left = preview(admin_client, "platform,name,mark,play_status\nNES,Super Mario Bros.,,On Hold\n").json()
     assert (left["rows"][0]["state"], left["rows"][0]["reason"]) == ("skipped", "nothing")
 
 
@@ -257,9 +261,9 @@ def test_my_list_exports_as_csv_and_reads_back(admin_client):
     rows = list(csv.reader(io.StringIO(r.text.lstrip("\ufeff"))))
     assert rows[0] == list(importing.COLUMNS)
     # A name that starts like a formula is written so a spreadsheet won't run it.
-    assert ["Nintendo Entertainment System", "'=Deadly Towers", "", "own", "", "", "", "shelf"] in rows
-    assert ["Game Boy", "Tetris", "", "", "finished", "2020-01-02", "2020-02-03", ""] in rows
-    assert ["Game Boy", "Pinball", "Rev 2", "want", "", "", "", ""] in rows
+    assert ["Nintendo Entertainment System", "'=Deadly Towers", "", "own", "", "", "", "shelf", ""] in rows
+    assert ["Game Boy", "Tetris", "", "", "finished", "2020-01-02", "2020-02-03", "", ""] in rows
+    assert ["Game Boy", "Pinball", "Rev 2", "want", "", "", "", "", ""] in rows
 
     back = preview(admin_client, r.text).json()
     assert back["counts"]["matched"] == 3
@@ -433,3 +437,71 @@ def test_no_import_while_a_restore_runs(admin_client):
     assert r.status_code == 409
     assert r.json()["detail"] == "A restore is running. Try again when it has finished."
     assert mine("Boss")["marks"] == {}
+
+
+def ratings(user_name: str) -> dict:
+    with SessionLocal() as db:
+        u = db.query(models.User).filter_by(username=user_name).one()
+        return {
+            db.get(models.Game, p.game_id).slug: p.rating
+            for p in db.query(models.Play).filter_by(user_id=u.id)
+            if p.rating is not None
+        }
+
+
+def test_ratings_come_in_out_of_100_or_as_stars_and_fill_only_empty_ones(admin_client):
+    add_games()
+    text = (
+        "Name,Platform,CompletionStatus,UserScore\n"
+        "Super Mario Bros.,NES,Beaten,85\n"
+        "Sonic the Hedgehog,Sega Genesis,,4/5\n"
+        "Final Fantasy VII,Sony PlayStation,On Hold,8.5/10\n"
+        "Tetris,Game Boy,Playing,90%\n"
+        "Legend of Zelda: A Link to the Past,SNES,,a lot\n"
+        "Pinball,Game Boy,,101\n"
+    )
+    rows = preview(admin_client, text).json()["rows"]
+    got = [(r["name"], r["play"], r["rating"], r["reason"], r["said"]) for r in rows]
+    assert got == [
+        ("Super Mario Bros.", "finished", 85, None, None),
+        # A rating alone says the game was played.
+        ("Sonic the Hedgehog", "played", 80, None, None),
+        ("Final Fantasy VII", "played", 85, None, None),
+        ("Tetris", "playing", 90, None, None),
+        # A rating that can't be read says nothing: the game still comes.
+        ("Legend of Zelda: A Link to the Past", None, None, None, None),
+        ("Pinball", None, None, None, None),
+    ]
+    # The person rated Tetris already: theirs stays. Sonic had a status but no rating: the file fills it.
+    admin_client.put("/api/consoles/gb/games/tetris/rating", json={"rating": 40})
+    admin_client.put(
+        "/api/consoles/md/games/sonic/play",
+        json={"status": "backlog", "started_on": None, "finished_on": None},
+    )
+    s = save(admin_client, rows).json()
+    # Every matched game also got an own mark, so each counts as saved.
+    assert (s["saved"], s["kept"]) == (5, 0)
+    assert ratings("Boss") == {"smb": 85, "sonic": 80, "ff7": 85, "tetris": 40}
+    assert mine("Boss")["plays"] == {
+        "smb": "finished",
+        "sonic": "backlog",
+        "ff7": "played",
+        "tetris": "played",
+    }
+    # And they go out again in The Vault's own list.
+    out = list(csv.reader(io.StringIO(admin_client.get("/api/me/export.csv").text.lstrip("\ufeff"))))
+    assert ["Game Boy", "Tetris", "", "own", "played", "", "", "file", "40"] in out
+    # A rating alone, sent straight to the save, still comes as Played.
+    smb = rows[0]["games"][0]
+    admin_client.put(
+        "/api/consoles/nes/games/smb/play", json={"status": None, "started_on": None, "finished_on": None}
+    )
+    admin_client.put("/api/consoles/nes/games/smb/rating", json={"rating": None})
+    admin_client.put(
+        "/api/consoles/nes/games/smb/play", json={"status": None, "started_on": None, "finished_on": None}
+    )
+    r = admin_client.post("/api/me/import/save", json={"items": [{"game_id": smb, "rating": 70}]})
+    assert r.json()["saved"] == 1
+    assert ratings("Boss")["smb"] == 70 and mine("Boss")["plays"]["smb"] == "played"
+    bad = admin_client.post("/api/me/import/save", json={"items": [{"game_id": smb, "rating": 170}]})
+    assert bad.status_code == 422

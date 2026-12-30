@@ -37,9 +37,12 @@ import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import select
+
 from .. import __version__, migrations
 from ..config import settings
-from ..models import Setting, utcnow
+from ..models import Setting, SignIn, utcnow
 from ..words import keep, tr
 
 log = logging.getLogger(__name__)
@@ -343,6 +346,11 @@ def restore(name: str) -> dict:
         db_file = _unpack(path, work)
         with RESTORE_LOCK, runner.exclusive():
             first = make("before-restore")
+            # The sign-ins live now: a restored one counts only if it is
+            # still one of these, so a sign-in ended since the backup (a
+            # lost phone signed out) doesn't come back.
+            with SessionLocal() as db:
+                live = set(db.scalars(select(SignIn.sid_hash)))
             src = sqlite3.connect(db_file)
             dst = sqlite3.connect(settings.db_path, timeout=30)
             try:
@@ -354,6 +362,10 @@ def restore(name: str) -> dict:
             # No second backup: the chosen one is the copy from before this upgrade.
             migrations.upgrade(settings.db_path, backup=False)
             with SessionLocal() as db:
+                ended = [i for i, h in db.execute(select(SignIn.id, SignIn.sid_hash)) if h not in live]
+                for at in range(0, len(ended), 500):
+                    db.execute(sql_delete(SignIn).where(SignIn.id.in_(ended[at : at + 500])))
+                db.commit()
                 # Read the lists again: the backup has no game versions.
                 row = db.get(Setting, games.SEEN_KEY)
                 if row is not None:

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import sessions
 from ..auth import require_admin, require_signed_in_admin
 from ..db import get_session
 from ..models import ROLE_ADMIN, User
@@ -152,7 +153,7 @@ def update_user(
             )
     if "is_active" in fields and body.is_active is not None and body.is_active != user.is_active:
         if not body.is_active:
-            user.session_epoch += 1  # signs them out now
+            sessions.end_everywhere(db, user)  # signs them out now
         user.is_active = body.is_active
         events.record(db, "user.turn_on" if body.is_active else "user.turn_off", by=admin, target_user=user)
     db.commit()
@@ -174,7 +175,7 @@ def reset_password(
         raise HTTPException(status_code=422, detail=problem)
     user.password_hash = hash_password(body.password)
     user.must_change_password = user.id != admin.id
-    user.session_epoch += 1
+    sessions.end_everywhere(db, user)
     events.record(db, "user.reset_password", by=admin, target_user=user)
     db.commit()
     # Reviewed: logs two row numbers, never the password.

@@ -42,6 +42,19 @@ def test_one_player_only_is_a_no_for_multiplayer():
     assert tags == [("mode", "Single player")]
 
 
+def test_developers_and_series_are_tags_for_the_suggestions():
+    _, tags = facts.work_out(
+        mm(genres=["Platform"], developers=["Nintendo R&D4", " "], series=["Mario", "Super Mario", "Mario"]),
+        NES,
+    )
+    assert tags == [
+        ("genre", "Platform"),
+        ("dev", "Nintendo R&D4"),
+        ("series", "Mario"),
+        ("series", "Super Mario"),
+    ]
+
+
 @pytest.mark.parametrize("mode", ["Multiplayer", "Split screen", "Co-operative"])
 def test_any_multiplayer_mode_is_a_yes(mode):
     f, _ = facts.work_out(mm(modes=["Single player", mode]), NES)
@@ -136,6 +149,8 @@ def test_an_igdb_reading_fills_the_facts(saved):  # noqa: F811
         ("genre", "Platform"),
         ("genre", "Adventure"),
         ("mode", "Single player"),
+        ("dev", "Capcom"),
+        ("series", "Mega Man"),
     }
     zelda = facts_of(slug_of("The Legend of Zelda"))
     assert zelda.single is None and zelda.multiplayer is None and zelda.max_players == 1

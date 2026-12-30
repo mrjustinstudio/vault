@@ -1,29 +1,37 @@
-"""Sign-in: first-run setup, sign in and out, and changing your own password."""
+"""Sign-in: first-run setup, sign in and out, the places you are signed in,
+and changing your own password. Signing out ends the sign-in on the server;
+signing out everywhere and a new password end them all."""
 
 from __future__ import annotations
 
 import logging
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import status as http_status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import setup_code
+from .. import sessions, setup_code
 from ..auth import (
+    bearer_token,
+    browser_label,
     clear_session_cookie,
     client_ip,
     is_home_address,
+    request_token,
     session_user,
     set_session_cookie,
     user_from_request,
 )
 from ..config import settings
 from ..db import get_session
-from ..models import ROLE_ADMIN, User, utcnow
+from ..models import ROLE_ADMIN, SignIn, User, utcnow
 from ..passwords import hash_password, password_problem, verify_password
 from ..services import events
 from ..words import tr, tr_n
+from .bounds import IdPath
 from .common import clean_username, user_out, username_key
 
 log = logging.getLogger(__name__)
@@ -33,6 +41,18 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class Credentials(BaseModel):
     username: str = Field(max_length=64)
     password: str = Field(max_length=256)
+
+
+class SignInForm(Credentials):
+    token: bool = Field(
+        default=False,
+        description="Give a token to send as Authorization: Bearer (the phone app), not a cookie",
+    )
+    device: str = Field(
+        default="",
+        max_length=64,
+        description='What the sign-in is shown as on My account, such as "The Vault app · Android"',
+    )
 
 
 class SetupForm(Credentials):
@@ -68,10 +88,34 @@ def _user_count(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(User)) or 0
 
 
+# What a phone's sign-in may be called: letters, digits and a little
+# punctuation, nothing that could be read as markup or a link.
+_DEVICE = re.compile(r"[^\w .,·()+'-]")
+
+
+def _device_label(device: str, request: Request) -> str:
+    label = " ".join(_DEVICE.sub("", device or "").split())[:40]
+    return label or browser_label(request.headers.get("user-agent", ""))
+
+
+def _phone_sign_in(db: Session, user: User, label: str) -> str:
+    return sessions.start(db, user, kind="phone", label=label)
+
+
 @router.get("/status")
 def status(request: Request, db: Session = Depends(get_session)) -> dict:
+    """Who is signed in, and whether the first admin still has to be made.
+    With the phone app's token, also a fresh token (``token``), good for
+    another 30 days: keep it in place of the old one."""
     user = user_from_request(request, db)
-    return {"setup_needed": _user_count(db) == 0, "user": user_out(user) if user else None}
+    out = {"setup_needed": _user_count(db) == 0, "user": user_out(user) if user else None}
+    data = getattr(request.state, "sign_in", None)
+    # Only a phone's sign-in is renewed: a browser's runs out 30 days after
+    # it signed in, even when its cookie is sent as a token.
+    phone = getattr(request.state, "sign_in_kind", None) == "phone"
+    if user is not None and data is not None and phone and bearer_token(request) is not None:
+        out["token"] = sessions.renew(db, user, data)
+    return out
 
 
 @router.post("/setup")
@@ -124,9 +168,11 @@ def setup(body: SetupForm, request: Request, response: Response, db: Session = D
 
 
 @router.post("/login")
-def login(
-    body: Credentials, request: Request, response: Response, db: Session = Depends(get_session)
-) -> dict:
+def login(body: SignInForm, request: Request, response: Response, db: Session = Depends(get_session)) -> dict:
+    """Sign in. Sets the sign-in cookie, or with ``token`` true gives a
+    token instead (``token`` in the answer) for the phone app to send as
+    Authorization: Bearer. A few wrong passwords from one address slow
+    further tries down."""
     _locked(request)
     ip = client_ip(request)
     user = db.scalar(select(User).where(User.username_key == username_key(body.username)))
@@ -140,14 +186,86 @@ def login(
     _throttle(request).succeeded(ip)
     user.last_login_at = utcnow()
     db.commit()
+    if body.token:
+        return {
+            "user": user_out(user),
+            "token": _phone_sign_in(db, user, _device_label(body.device, request)),
+        }
     set_session_cookie(response, request, db, user)
     return {"user": user_out(user)}
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response) -> dict:
+def logout(request: Request, response: Response, db: Session = Depends(get_session)) -> dict:
+    """Signs this browser (or phone) out, and ends its sign-in on the server,
+    so a copy of the cookie or token stops working too."""
+    sessions.end(db, sessions.read_token(db, request_token(request)))
+    db.commit()
     clear_session_cookie(response, request)
     return {"ok": True}
+
+
+@router.post("/logout-everywhere")
+def logout_everywhere(
+    request: Request,
+    response: Response,
+    user: User = Depends(session_user),
+    db: Session = Depends(get_session),
+) -> dict:
+    """Signs you out on every browser and phone, this one too, without
+    changing your password."""
+    sessions.end_everywhere(db, user)
+    events.record(db, "account.sign_out_everywhere", by=user)
+    db.commit()
+    log.info("Profile %s signed out everywhere", user.id)
+    clear_session_cookie(response, request)
+    return {"ok": True}
+
+
+@router.get("/sign-ins")
+def sign_ins(
+    request: Request, user: User = Depends(session_user), db: Session = Depends(get_session)
+) -> dict:
+    """Where you are signed in, the one most lately used first. Only the
+    browser and system are kept, never an address."""
+    current = getattr(request.state, "sign_in_id", None)
+    rows = db.scalars(
+        select(SignIn).where(SignIn.user_id == user.id).order_by(SignIn.last_seen_at.desc(), SignIn.id.desc())
+    ).all()
+    return {
+        "sign_ins": [
+            {
+                "id": r.id,
+                "kind": r.kind,
+                "label": r.label,
+                "created_at": sessions.aware(r.created_at).isoformat(),
+                "last_seen_at": sessions.aware(r.last_seen_at).isoformat(),
+                "current": r.id == current,
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.delete("/sign-ins/{sign_in_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+def end_sign_in(
+    sign_in_id: IdPath,
+    request: Request,
+    response: Response,
+    user: User = Depends(session_user),
+    db: Session = Depends(get_session),
+) -> Response:
+    """Signs one place out, such as a lost phone. Signing out this one
+    clears its cookie too."""
+    row = db.get(SignIn, sign_in_id)
+    if row is None or row.user_id != user.id:
+        raise HTTPException(status_code=404, detail=tr("That sign-in has already ended."))
+    db.delete(row)
+    db.commit()
+    done = Response(status_code=http_status.HTTP_204_NO_CONTENT)
+    if row.id == getattr(request.state, "sign_in_id", None):
+        clear_session_cookie(done, request)
+    return done
 
 
 @router.post("/password")
@@ -158,7 +276,8 @@ def change_password(
     user: User = Depends(session_user),
     db: Session = Depends(get_session),
 ) -> dict:
-    """Change your own password. Signs out your other sessions."""
+    """Change your own password. Signs out your other sessions. From the
+    phone app (a token), the answer has the phone's new ``token``."""
     _locked(request)
     if not verify_password(body.current_password, user.password_hash):
         _throttle(request).failed(client_ip(request))
@@ -170,10 +289,15 @@ def change_password(
         raise HTTPException(status_code=422, detail=tr("Pick a password different from the current one."))
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
-    user.session_epoch += 1
+    # Every other sign-in ends; this browser gets a new one below.
+    sessions.end_everywhere(db, user)
     user.password_changed_at = utcnow()
     events.record(db, "account.password", by=user)
     db.commit()
     log.info("Profile %s changed its password", user.id)
+    if bearer_token(request) is not None:
+        label = _device_label("", request)
+        old = getattr(request.state, "sign_in_label", None)
+        return {"user": user_out(user), "token": _phone_sign_in(db, user, old if old is not None else label)}
     set_session_cookie(response, request, db, user)
     return {"user": user_out(user)}

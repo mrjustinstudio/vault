@@ -7,6 +7,7 @@ import { N, labels, t } from './i18n.js';
 const SAYS = labels({
   'setup.admin': N('{who} set up The Vault and became its first admin.'),
   'account.password': N('{who} changed their password.'),
+  'account.sign_out_everywhere': N('{who} signed out everywhere.'),
   'account.delete': N('Someone deleted their own profile.'),
   'account.import': N('{who} added games from a file ({target} new).'),
   'user.add': N('{who} added the user {target}.'),

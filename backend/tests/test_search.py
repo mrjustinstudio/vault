@@ -1,3 +1,5 @@
+from unittest.mock import ANY
+
 import pytest
 
 from thevault.config import settings
@@ -36,6 +38,7 @@ def test_games_by_title_in_any_region(library):
         "variant": None,
         "console": {"slug": "nes", "name": "Nintendo Entertainment System", "short_name": "NES"},
         "regions": ["na", "eu", "jp"],
+        "id": ANY,
         "mark": None,
         "form": None,
         "server": None,
@@ -123,6 +126,7 @@ def test_a_series_page(library):
                     "title": "Super Mario Bros.",
                     "variant": None,
                     "regions": ["na", "eu", "jp"],
+                    "id": ANY,
                     "mark": None,
                     "form": None,
                     "server": None,

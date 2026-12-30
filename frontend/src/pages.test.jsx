@@ -155,13 +155,14 @@ describe('Settings', () => {
     expect(within(tabs).getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
 
     await user.click(within(tabs).getByRole('link', { name: 'Connections' }));
-    expect(within(tabs).getByRole('link', { name: 'Connections' })).toHaveAttribute('aria-current', 'page');
+    // The router moves a moment after the click: wait for the new page first.
     expect(await screen.findByRole('region', { name: 'Arcadarr' })).toBeInTheDocument();
+    await waitFor(() => expect(within(tabs).getByRole('link', { name: 'Connections' })).toHaveAttribute('aria-current', 'page'));
     expect(screen.queryByRole('heading', { name: 'Region shown first' })).not.toBeInTheDocument();
 
     await user.click(within(tabs).getByRole('link', { name: 'Game data' }));
     expect(await screen.findByRole('button', { name: 'Load now' })).toBeEnabled();
-    expect(screen.queryByRole('region', { name: 'Arcadarr' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Arcadarr' })).not.toBeInTheDocument());
   });
 
   it('opens a section from its own address', async () => {
@@ -466,6 +467,33 @@ describe('Connections', () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it('asks for the key again when only the address changes', async () => {
+    const saved = { url: 'http://192.168.1.10:6502', url_from: 'page', key_set: true, key_from: 'page', ready: true };
+    const fetchMock = mockFetch({
+      'GET /api/connections': { ...empty, arcadarr: saved },
+      'PUT /api/connections/arcadarr': () => reply(200, { ...empty, arcadarr: saved, detail: 'Saved.' }),
+    });
+    render(<Connections />);
+    const user = userEvent.setup();
+    const card = await screen.findByRole('region', { name: 'Arcadarr' });
+    await user.click(within(card).getByRole('button', { name: 'Edit Arcadarr' }));
+    const form = within(card).getByRole('form', { name: 'Arcadarr connection' });
+    const address = within(form).getByLabelText("Arcadarr's address");
+    // The same address, a slash added: the saved key may be kept.
+    await user.type(address, '/');
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
+    // A new address: Save waits for the key, and says why.
+    await user.clear(address);
+    await user.type(address, 'http://192.168.1.99:6502');
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(within(form).getByText(/A saved key is only sent to the address it was saved with/)).toBeInTheDocument();
+    await user.type(within(form).getByLabelText("Arcadarr's API key"), 'pasted-key-123');
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(bodyOf(fetchMock, 'PUT', '/api/connections/arcadarr')).toEqual({ url: 'http://192.168.1.99:6502', api_key: 'pasted-key-123' }),
+    );
+  });
+
   it('asks in a dialog before removing a connection: Esc and Cancel keep it, Remove removes it', async () => {
     const saved = { url: 'http://192.168.1.10:6502', url_from: 'page', key_set: true, key_from: 'page', ready: true };
     const fetchMock = mockFetch({
@@ -713,6 +741,17 @@ describe('What should we play?', () => {
     expect(screen.queryByRole('group', { name: "Who's playing" })).not.toBeInTheDocument();
   });
 
+  it('asks you to turn on your own switch first when the server needs it', async () => {
+    mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/play/people': { pick_together: false, own_switch_needed: true, people: [{ id: 2, name: 'Sam' }] },
+    });
+    renderAt('/play');
+    expect(await screen.findByText('To pick with others, turn on picking games together on My account first.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sam' })).not.toBeInTheDocument();
+  });
+
   it('lets at most 10 others pick together, as the server allows', async () => {
     const many = Array.from({ length: 11 }, (_, i) => ({ id: i + 2, name: `P${String(i).padStart(2, '0')}` }));
     mockFetch({
@@ -730,7 +769,7 @@ describe('What should we play?', () => {
   });
 
   it('picks together, and takes off someone who stopped', async () => {
-    const zelda = game('zelda', 'The Legend of Zelda');
+    const zelda = game('zelda', 'The Legend of Zelda', { owned: false, mark: null, theirs: true });
     let samOn = true;
     const fetchMock = mockFetch({
       'GET /api/auth/status': status(boss),
@@ -752,6 +791,12 @@ describe('What should we play?', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/play?with=2')).toBe(true));
     expect(screen.getByRole('button', { name: 'On our shelves' })).toBeInTheDocument();
     expect(screen.getByLabelText('Leave out games any of us finished')).toBeChecked();
+    expect(screen.getByText(/“Owned” means you own it; “Theirs” means one of them does/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Pick for me' }));
+    const picked = await screen.findByRole('region', { name: 'Picked for all of you' });
+    expect(within(picked).getByText('Theirs')).toBeInTheDocument();
+    expect(within(picked).queryByText('Owned')).not.toBeInTheDocument();
 
     // Sam turns it off while this page is open: the next pick takes Sam off.
     samOn = false;
@@ -779,5 +824,93 @@ describe('What should we play?', () => {
     await user.click(screen.getByRole('button', { name: 'On my shelf' }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/play?have=mine')).toBe(true));
     expect(screen.getByLabelText('Genre')).toHaveValue('');
+  });
+});
+
+describe('Do we already own this?', () => {
+  const tetris = {
+    slug: 'tetris',
+    title: 'Tetris',
+    variant: null,
+    console: { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' },
+    regions: ['na'],
+    mark: 'own',
+    form: 'file',
+    server: 'owned',
+    owned: true,
+    wanted: false,
+    request: null,
+    play: null,
+    versions: [
+      { regions: ['USA'], revision: null, serial: 'NES-EI-USA', discs: 1 },
+      { regions: ['USA'], revision: 'Rev 1', serial: null, discs: 1 },
+    ],
+    versions_total: 3,
+    others_want: true,
+    wanted_by: null,
+  };
+
+  it('keeps the shelf and the server apart, and marks it as on the shelf', async () => {
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/own?q=tetris': { q: 'tetris', games: [tetris], games_total: 1, server_games_mine: false },
+      'PUT /api/consoles/nes/games/tetris/mark': (init) =>
+        reply(200, { ...JSON.parse(init.body), server: 'owned', owned: true, wanted: false, request: null, play: null }),
+    });
+    renderAt('/own?q=tetris');
+    expect(await screen.findByRole('heading', { name: 'Look a game up before you buy it' })).toBeInTheDocument();
+    const card = await screen.findByRole('article', { name: 'Tetris' });
+    // A file is not the shelf, and the server has its own answer.
+    expect(within(card).getByText('A file')).toBeInTheDocument();
+    expect(within(card).getByText('You have it as a file, not on the shelf.')).toBeInTheDocument();
+    expect(within(card).getByText("It's on the server, in Arcadarr's library.")).toBeInTheDocument();
+    expect(within(card).getByText('Someone here wants it.')).toBeInTheDocument();
+    expect(within(card).getByText(/3 versions:/)).toBeInTheDocument();
+    expect(within(card).getByText(/and 1 more/)).toBeInTheDocument();
+    expect(within(card).getByTitle('Serial NES-EI-USA')).toHaveTextContent('USA');
+
+    const user = userEvent.setup();
+    const shelfButton = within(card).getByRole('button', { name: 'I have it on the shelf' });
+    expect(shelfButton).toHaveAttribute('aria-pressed', 'false');
+    await user.click(shelfButton);
+    expect(await within(card).findByText("It's on your shelf.")).toBeInTheDocument();
+    expect(bodyOf(fetchMock, 'PUT', '/api/consoles/nes/games/tetris/mark')).toEqual({ mark: 'own', form: 'shelf' });
+    expect(shelfButton).toHaveAttribute('aria-pressed', 'true');
+    expect(within(within(card).getByRole('group', { name: 'On your shelf' })).getByText('Yes')).toBeInTheDocument();
+    expect(within(within(card).getByRole('group', { name: 'On the server' })).getByText('Yes')).toBeInTheDocument();
+  });
+
+  it('names who wants it for an admin, and says when nothing matches', async () => {
+    mockFetch({
+      'GET /api/auth/status': status(boss),
+      'GET /api/system/badge': { count: 0 },
+      'GET /api/own?q=tetris': {
+        q: 'tetris',
+        games: [{ ...tetris, mark: null, form: null, server: null, owned: false, wanted_by: ['Kid', 'Sam'] }],
+        games_total: 1,
+        server_games_mine: true,
+      },
+      'GET /api/own?q=zzz': { q: 'zzz', games: [], games_total: 0, server_games_mine: true },
+    });
+    renderAt('/own?q=tetris');
+    const card = await screen.findByRole('article', { name: 'Tetris' });
+    expect(within(card).getByText('Kid and Sam want it.')).toBeInTheDocument();
+    expect(within(card).getByText('Not on your shelf.')).toBeInTheDocument();
+    expect(within(card).getByText('Not on the server.')).toBeInTheDocument();
+    const user = userEvent.setup();
+    const box = screen.getByLabelText('Game name');
+    await user.clear(box);
+    await user.type(box, 'zzz');
+    expect(await screen.findByText('Nothing found for “zzz”.')).toBeInTheDocument();
+  });
+
+  it('is in the menu', async () => {
+    mockFetch({ 'GET /api/auth/status': status(boss), 'GET /api/system/badge': { count: 0 } });
+    renderAt('/own');
+    expect(await screen.findByRole('heading', { name: 'Look a game up before you buy it' })).toBeInTheDocument();
+    const nav = screen.getAllByRole('navigation')[0];
+    expect(within(nav).getByRole('link', { name: 'Do we already own this?' })).toHaveAttribute('href', '/own');
+    expect(screen.getByText('Type at least two letters.')).toBeInTheDocument();
   });
 });

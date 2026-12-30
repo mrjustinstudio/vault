@@ -26,8 +26,11 @@ Please [open an issue](https://github.com/mrjustinstudio/vault/issues) when some
 - Search across games, consoles, series and companies, and a page per series.
 - "I own this" and "I want this" for each person, with a My games page and Mine, Missing and
   Wanted filters on every console.
-- A play status for each person (playing, finished, backlog or dropped) with the days started and
+- A play status for each person (playing, finished, backlog, dropped or played) with the days started and
   finished, a filter on every console and a list for each on My games.
+- Your own ratings out of 100, drawn as five controllers in one of ten drawings of our own
+  (an old joystick, a pad with side-by-side or offset sticks, a handheld...), matched to each
+  game's console or picked once. Private unless you share them as Our house.
 - Optional: reads an [Arcadarr](https://github.com/mrjustinstudio/arcadarr) library to show which
   games are on the server, and passes wishes on to
   [Requestarr](https://github.com/mrjustinstudio/requestarr).

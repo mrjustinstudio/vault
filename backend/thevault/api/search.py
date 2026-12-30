@@ -69,6 +69,26 @@ def _console_matches(text: str) -> list[str]:
     return [slug for _rank, _i, slug in sorted(found)]
 
 
+def game_search(text: str):
+    """For the games a search finds: the WHERE conditions, and the order
+    that puts the closest titles first. Also used by api/own.py."""
+    wanted = sort_title(text) or text.lower()
+    words = wanted.split()
+    # Each word typed starts a word of the title: "man" finds Mega Man, not Batman.
+    spaced = literal(" ") + Game.sort_title
+    every_word = and_(*(spaced.contains(f" {w}", autoescape=True) for w in words))
+    other_name = or_(
+        *(col.icontains(text, autoescape=True) for col in (Game.title_na, Game.title_eu, Game.title_jp))
+    )
+    where = [Game.listed.is_(True), Game.unlicensed.is_(False), or_(every_word, other_name)]
+    closeness = case(
+        (Game.sort_title == wanted, 0),
+        (Game.sort_title.startswith(wanted, autoescape=True), 1),
+        else_=2,
+    )
+    return where, closeness
+
+
 @router.get("/search")
 def search(
     q: str = Query(..., max_length=100),
@@ -97,21 +117,8 @@ def search(
         .limit(OTHER_LIMIT)
     ).all()
 
-    wanted = sort_title(text) or text.lower()
-    words = wanted.split()
-    # Each word typed starts a word of the title: "man" finds Mega Man, not Batman.
-    spaced = literal(" ") + Game.sort_title
-    every_word = and_(*(spaced.contains(f" {w}", autoescape=True) for w in words))
-    other_name = or_(
-        *(col.icontains(text, autoescape=True) for col in (Game.title_na, Game.title_eu, Game.title_jp))
-    )
-    where = [Game.listed.is_(True), Game.unlicensed.is_(False), or_(every_word, other_name)]
+    where, closeness = game_search(text)
     total = db.scalar(select(func.count(Game.id)).where(*where)) or 0
-    closeness = case(
-        (Game.sort_title == wanted, 0),
-        (Game.sort_title.startswith(wanted, autoescape=True), 1),
-        else_=2,
-    )
     rows = db.execute(
         select(Game, Console)
         .join(Console, Console.id == Game.console_id)

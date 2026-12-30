@@ -62,6 +62,11 @@ export default function ConsolePage() {
           ) : (
             <Fact label={t('First launched')}>{c.released ? formatDate(c.released) : t('Not known')}</Fact>
           )}
+          {(c.not_sold || []).map((r) => (
+            <Fact key={r.region} label={t('Launched in {place}', { place: AREAS[r.region] || r.name })}>
+              {t('Never sold there')}
+            </Fact>
+          ))}
           <Fact label={t('Stopped')}>{ended(c)}</Fact>
           {c.media && <Fact label={t('Games on')}>{c.media}</Fact>}
           {c.units_sold && <Fact label={t('Units sold')}>{formatUnits(c.units_sold)}</Fact>}
@@ -119,7 +124,25 @@ export default function ConsolePage() {
 
       {c.games &&
         (c.games.all + c.games.unlicensed > 0 ? (
-          <GameList key={c.slug} slug={c.slug} counts={c.games} />
+          <>
+            <nav aria-label={t('Lists')} className="flex flex-wrap gap-2">
+              <Link to={`/lists?c=${c.slug}`} className="btn-quiet">
+                {t('Best games')}
+              </Link>
+              {c.launch_day && (
+                <Link to={`/lists?l=launch&c=${c.slug}`} className="btn-quiet">
+                  {t('Launch games')}
+                </Link>
+              )}
+              <Link to={`/lists?l=japan&c=${c.slug}`} className="btn-quiet">
+                {t('Japan only')}
+              </Link>
+              <Link to={`/lists?l=four&c=${c.slug}`} className="btn-quiet">
+                {t('Four players')}
+              </Link>
+            </nav>
+            <GameList key={c.slug} slug={c.slug} counts={c.games} />
+          </>
         ) : (
           <p className="card text-sm text-muted">{t('No game list for this console yet.')}</p>
         ))}

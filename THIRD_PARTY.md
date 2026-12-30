@@ -13,6 +13,16 @@ own font. The logo is drawn for The Vault; the icons are Lucide's.
 | Tailwind CSS (its generated styles) | MIT |
 | Lucide icons (lucide-react; only the icons the pages use) | ISC |
 
+## In the phone app (built into the app)
+
+| Library | License |
+| --- | --- |
+| React, React Native (with the Hermes engine) | MIT |
+| Expo, expo-secure-store, expo-sqlite (with SQLite, public domain), expo-status-bar | MIT |
+| React Navigation (native, bottom-tabs, native-stack), react-native-screens, react-native-safe-area-context | MIT |
+| react-native-svg | MIT |
+| Lucide icons (lucide-react-native; only the icons the app uses) | ISC |
+
 ## In the server (installed into the Docker image)
 
 | Library | License |

@@ -27,6 +27,9 @@ from . import status as status_service
 
 RECENT_PROBLEMS = 20
 LINE_MAX = 300
+# The most of a line the patterns below look at: some take time that grows
+# with the square of a line's length.
+SCRUB_MAX = 2000
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _LINK = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S+")
@@ -86,9 +89,17 @@ def scrub(text: str | None, private: list[str]) -> str:
     """``text`` with names, addresses, keys and file paths taken out."""
     if not text:
         return ""
-    text = logbuffer.redact(" ".join(str(text).split()))
+    text = " ".join(str(text).split())
+    # Private values first, on the whole line (a plain search, so a long
+    # line costs little): a name of several words can't be cut in half.
     for value in private:
         text = re.sub(r"(?i)(?<!\w)" + re.escape(value) + r"(?!\w)", "[private]", text)
+    if len(text) > SCRUB_MAX:
+        # Then cut, and drop the word the cut goes through, so no half of
+        # a key or address is left for the patterns to miss.
+        text = text[: SCRUB_MAX + 1].rsplit(" ", 1)[0] if " " in text[:SCRUB_MAX] else ""
+        text += " …"
+    text = logbuffer.redact(text)
     text = _LINK.sub("[link]", text)
     text = _EMAIL.sub("[email]", text)
     text = _WIN_PATH.sub("[path]", text)

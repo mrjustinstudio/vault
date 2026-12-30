@@ -13,7 +13,9 @@ having the cartridge someone is holding in a shop.
 (services/requesting.py); un-ticking it takes back a request still waiting.
 
 Apart from those, each person can say where they are with a game (playing,
-finished, backlog or dropped) and the days they started and finished it.
+finished, backlog, dropped or just played) and the days they started and
+finished it, and rate it 0 to 100. A rated game counts as played: rating one
+with no status marks it Played, and it keeps a status while it has a rating.
 """
 
 from __future__ import annotations
@@ -22,14 +24,25 @@ from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from ..auth import current_user
 from ..db import get_session
-from ..models import FORMS, MARK_OWN, MARK_WANT, SERVER_OWNED, Console, Game, Mark, Play, ServerGame, User
-from ..services import requesting
+from ..models import (
+    MARK_OWN,
+    MARK_WANT,
+    RATING_MAX,
+    SERVER_OWNED,
+    Console,
+    Game,
+    Mark,
+    Play,
+    ServerGame,
+    User,
+)
+from ..services import marking, requesting
 from ..words import tr
 from .bounds import Offset
 from .common import user_out
@@ -55,12 +68,18 @@ def wanted_clause(user: User):
     return marked & ~owned_clause(user)
 
 
-PlayStatus = Literal["playing", "finished", "backlog", "dropped"]
+PlayStatus = Literal["playing", "finished", "backlog", "dropped", "played"]
+MyList = Literal["own", "want", "playing", "finished", "backlog", "dropped", "played", "rated"]
 
 
 def play_clause(user: User, status: str):
     """SQL: this person's play status for the game is ``status``."""
     return exists().where(Play.user_id == user.id, Play.game_id == Game.id, Play.status == status)
+
+
+def rated_clause(user: User):
+    """SQL: this person rated the game."""
+    return exists().where(Play.user_id == user.id, Play.game_id == Game.id, Play.rating.is_not(None))
 
 
 def _play_out(p: Play | None) -> dict | None:
@@ -70,6 +89,7 @@ def _play_out(p: Play | None) -> dict | None:
         "status": p.status,
         "started_on": p.started_on.isoformat() if p.started_on else None,
         "finished_on": p.finished_on.isoformat() if p.finished_on else None,
+        "rating": p.rating,
     }
 
 
@@ -108,6 +128,8 @@ def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = Fals
         mark = row.status if row else None
         owned = mark == MARK_OWN or (status == SERVER_OWNED and user.counts_server_games)
         out[gid] = {
+            # The game's id, as in the phone's game list and marks sync.
+            "id": gid,
             "mark": mark,
             # How they have it, for "own": "shelf", "file" or null (not said).
             "form": row.form if row and mark == MARK_OWN else None,
@@ -118,6 +140,24 @@ def ownership(db: Session, user: User, game_ids: list[int], refresh: bool = Fals
             "play": _play_out(plays.get(gid)),
         }
     return out
+
+
+def house_rating(db: Session, game_id: int) -> dict | None:
+    """The game's rating across everyone here who shares theirs: the
+    average, and how many people it is from. None when nobody shared one."""
+    avg, n = db.execute(
+        select(func.avg(Play.rating), func.count(Play.id))
+        .join(User, User.id == Play.user_id)
+        .where(
+            Play.game_id == game_id,
+            Play.rating.is_not(None),
+            User.share_ratings.is_(True),
+            User.is_active.is_(True),
+        )
+    ).one()
+    if not n:
+        return None
+    return {"rating": round(avg), "people": n}
 
 
 class MarkIn(BaseModel):
@@ -147,29 +187,7 @@ def set_mark(
     db: Session = Depends(get_session),
 ) -> dict:
     g, c = _game(db, slug, game_slug)
-    row = db.scalar(select(Mark).where(Mark.user_id == user.id, Mark.game_id == g.id))
-    if row is not None and row.status == MARK_WANT and body.mark != MARK_WANT:
-        requesting.cancel(user, row)
-        row.request_id = row.request_status = row.request_note = None
-    if body.mark is None:
-        if row is not None:
-            db.delete(row)
-            row = None
-    elif row is None:
-        row = Mark(user_id=user.id, game_id=g.id, status=body.mark)
-        db.add(row)
-    else:
-        if row.status != body.mark:
-            row.form = None
-        row.status = body.mark
-    if row is not None:
-        if row.status != MARK_OWN:
-            row.form = None
-        elif "form" in body.model_fields_set:
-            row.form = body.form if body.form in FORMS else None
-    # Ask Requestarr once; a press after a failed try asks again.
-    if row is not None and row.status == MARK_WANT and row.request_id is None and requesting.configured():
-        requesting.ask(db, user, row, g, c)
+    marking.apply(db, user, g, c, body.mark, body.form if "form" in body.model_fields_set else marking.KEEP)
     db.commit()
     return ownership(db, user, [g.id])[g.id]
 
@@ -203,7 +221,11 @@ def set_play(
     if body.started_on and body.finished_on and body.finished_on < body.started_on:
         raise HTTPException(status_code=422, detail=tr("The finish day can't be before the start day."))
     row = db.scalar(select(Play).where(Play.user_id == user.id, Play.game_id == g.id))
-    if body.status is None:
+    if body.status is None and row is not None and row.rating is not None:
+        # A rated game was played: it stays Played until the rating goes.
+        row.status = "played"
+        row.started_on = row.finished_on = None
+    elif body.status is None:
         if row is not None:
             db.delete(row)
     else:
@@ -217,21 +239,51 @@ def set_play(
     return ownership(db, user, [g.id])[g.id]
 
 
+class RatingIn(BaseModel):
+    # 0 to 100; null takes the rating away (no rating is not a zero).
+    rating: int | None = Field(ge=0, le=RATING_MAX)
+
+
+@router.put("/consoles/{slug}/games/{game_slug}/rating")
+def set_rating(
+    slug: str,
+    game_slug: str,
+    body: RatingIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> dict:
+    """Rate the game 0 to 100, or take the rating away. Rating a game with
+    no play status marks it Played; taking the rating away keeps the status."""
+    g, _ = _game(db, slug, game_slug)
+    row = db.scalar(select(Play).where(Play.user_id == user.id, Play.game_id == g.id))
+    if body.rating is not None:
+        if row is None:
+            row = Play(user_id=user.id, game_id=g.id, status="played")
+            db.add(row)
+        row.rating = body.rating
+    elif row is not None:
+        row.rating = None
+    db.commit()
+    return ownership(db, user, [g.id])[g.id]
+
+
 @router.get("/me/games")
 def my_games(
-    which: Literal["own", "want", "playing", "finished", "backlog", "dropped"] = Query("own", alias="list"),
+    which: MyList = Query("own", alias="list"),
     console: str | None = Query(None, max_length=64),
     offset: Offset = 0,
     limit: int = Query(100, ge=1, le=MAX_PAGE),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ) -> dict:
-    """The games this person owns, wants, or has a play status on, console
-    by console."""
+    """The games this person owns, wants, has a play status on or rated,
+    console by console; rated ones best first."""
     if which == MARK_OWN:
         clause = owned_clause(user)
     elif which == MARK_WANT:
         clause = wanted_clause(user)
+    elif which == "rated":
+        clause = rated_clause(user)
     else:
         clause = play_clause(user, which)
     per_console = db.execute(
@@ -247,14 +299,18 @@ def my_games(
     total = (
         db.scalar(select(func.count(Game.id)).join(Console, Console.id == Game.console_id).where(*where)) or 0
     )
-    rows = db.execute(
-        select(Game, Console)
-        .join(Console, Console.id == Game.console_id)
-        .where(*where)
-        .order_by(Console.released.is_(None), Console.released, Console.name, Game.sort_title, Game.id)
-        .offset(offset)
-        .limit(limit)
-    ).all()
+    query = select(Game, Console).join(Console, Console.id == Game.console_id).where(*where)
+    if which == "rated":
+        # Its own name for the table, so the rated clause's EXISTS keeps its own.
+        mine = aliased(Play)
+        query = query.join(mine, (mine.game_id == Game.id) & (mine.user_id == user.id)).order_by(
+            mine.rating.desc(), Game.sort_title, Game.id
+        )
+    else:
+        query = query.order_by(
+            Console.released.is_(None), Console.released, Console.name, Game.sort_title, Game.id
+        )
+    rows = db.execute(query.offset(offset).limit(limit)).all()
     marks = ownership(db, user, [g.id for g, _ in rows], refresh=which == MARK_WANT)
     pictures = pictures_for(db, [g.id for g, _ in rows])
     return {
@@ -274,6 +330,10 @@ def my_games(
                 select(Play.status, func.count(Play.id)).where(Play.user_id == user.id).group_by(Play.status)
             ).all()
         ),
+        "rated_count": db.scalar(
+            select(func.count(Play.id)).where(Play.user_id == user.id, Play.rating.is_not(None))
+        )
+        or 0,
         "consoles": [{"slug": s, "name": n, "short_name": sn, "count": c} for s, n, sn, c in per_console],
         "games": [
             {

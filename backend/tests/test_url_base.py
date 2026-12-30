@@ -1,5 +1,8 @@
 """The Vault under a sub-path (THEVAULT_URL_BASE), behind a reverse proxy."""
 
+import re
+from collections import Counter
+
 import pytest
 
 from thevault import main, urlbase
@@ -107,3 +110,55 @@ def test_without_a_sub_path_everything_stays_at_the_root(tmp_path, monkeypatch):
         assert c.get("/api/system/overview").json()["url_base"] is None
         assert c.get("/vault/").status_code == 404
     assert igdb.picture_link("cover_big", "co1abc") == "/api/pictures/igdb/cover_big/co1abc.jpg"
+
+
+# The URL base written twice (or more, or in another spelling) must never get
+# past sign-in: in another app the sign-in check read the path before the
+# base was taken off a second time (security-and-quality-pass, Dec 30).
+TWICE = (
+    "/vault/vault",
+    "/vault/vault/vault",
+    "/vault//vault",
+    "/vault/",
+    "/VAULT/vault",
+    "/vault/./vault",
+    "/vault/%76ault",
+)
+
+
+def _blocked(r) -> bool:
+    """Not an answer from a route: sign-in asked for, nothing there, or the web page."""
+    if "text/html" in r.headers.get("content-type", ""):
+        return True
+    if r.status_code in (401, 403, 405, 307, 308):
+        return True
+    # A route's own 404 ("No such game") would mean it ran; only the plain one is fine.
+    return r.status_code == 404 and r.json().get("detail") == "Not Found"
+
+
+def test_the_url_base_twice_never_gets_past_sign_in(site):
+    paths = site.app.openapi()["paths"]
+    asked, seen, leaks = Counter(), 0, []
+    for path, ops in paths.items():
+        if not path.startswith("/api") or re.search("restart|shutdown", path):
+            continue
+        url = re.sub(r"\{[^}]+\}", "1", path)
+        for method in ops:
+            if method not in ("get", "post", "put", "patch", "delete"):
+                continue
+            body = {} if method in ("get", "delete") else {"json": {}}
+            once = site.request(method, "/vault" + url, **body).status_code
+            asked[once] += 1
+            if once not in (401, 403):
+                continue  # open to everyone (health, sign-in, setup) or the body is checked first
+            seen += 1
+            # A proxy that strips the base reaches the same routes, still signed out.
+            if site.request(method, url, **body).status_code not in (401, 403):
+                leaks.append((method, url))
+            for twice in TWICE:
+                r = site.request(method, "http://testserver" + twice + url, **body)
+                if not _blocked(r):
+                    leaks.append((method, twice + url, r.status_code))
+    # Nearly every route needs sign-in, so a test that checks only a few has gone wrong.
+    assert seen >= 60, asked
+    assert leaks == []

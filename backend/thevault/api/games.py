@@ -26,7 +26,7 @@ from ..text import name_key
 from ..words import tr
 from .bounds import Offset
 from .covers import covers, pictures_for
-from .marks import PlayStatus, owned_clause, ownership, play_clause, wanted_clause
+from .marks import PlayStatus, house_rating, owned_clause, ownership, play_clause, wanted_clause
 
 router = APIRouter(tags=["games"])
 
@@ -423,6 +423,8 @@ def get_game(
         "also_on": also_on(db, c, g),
         "related": related_games(db, c, g),
         **ownership(db, user, [g.id], refresh=True)[g.id],
+        # Everyone here who shares their ratings, together ("Our house").
+        "house": house_rating(db, g.id),
         "server_games_mine": user.counts_server_games,
         "versions": [
             {

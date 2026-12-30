@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .. import __version__, languages
 from ..auth import clear_session_cookie, client_ip, current_user, session_user
 from ..db import get_session
-from ..models import ROLE_ADMIN, ApiKey, Console, Game, Mark, Play, User
+from ..models import CONTROLLER_STYLES, ROLE_ADMIN, ApiKey, Console, Game, GameHide, Mark, Play, User
 from ..passwords import verify_password
 from ..services import events
 from ..words import tr
@@ -68,9 +68,20 @@ def export_for(db: Session, user: User) -> dict:
             "status": p.status,
             "started_on": p.started_on.isoformat() if p.started_on else None,
             "finished_on": p.finished_on.isoformat() if p.finished_on else None,
+            "rating": p.rating,
             "updated_at": _stamp(p.updated_at),
         }
         for p, g, c in _games(db, Play, user)
+    ]
+    set_aside = [
+        {
+            "console": c.name,
+            "game": g.title,
+            "variant": g.variant,
+            "why": h.kind,
+            "at": _stamp(h.created_at),
+        }
+        for h, g, c in _games(db, GameHide, user)
     ]
     keys = [
         {"name": k.name, "made_at": _stamp(k.created_at), "last_used_at": _stamp(k.last_used_at)}
@@ -92,9 +103,12 @@ def export_for(db: Session, user: User) -> dict:
             "others_can_pick_games_with_me": user.picks_together,
             "requestarr_name": user.requestarr_name,
             "language": user.language,
+            "rating_controller": user.controller_style or "match the console",
+            "ratings_shared_with_everyone_here": user.shares_ratings,
         },
         "marks": marks,
         "plays": plays,
+        "games_set_aside": set_aside,
         "api_keys": keys,
     }
 
@@ -131,6 +145,39 @@ def set_pick_together(
     user.pick_together = body.on
     db.commit()
     return {"pick_together": user.picks_together}
+
+
+class ControllerStyleIn(BaseModel):
+    # One of CONTROLLER_STYLES, or null to match each game's console.
+    style: str | None = Field(default=None, max_length=16)
+
+
+@router.put("/controller-style")
+def set_controller_style(
+    body: ControllerStyleIn, user: User = Depends(current_user), db: Session = Depends(get_session)
+) -> dict:
+    """The controller this person's ratings are drawn with."""
+    if body.style is not None and body.style not in CONTROLLER_STYLES:
+        raise HTTPException(status_code=422, detail=tr("There's no controller by that name."))
+    user = db.get(User, user.id)
+    user.controller_style = body.style
+    db.commit()
+    return {"controller_style": user.controller_style}
+
+
+class ShareRatingsIn(BaseModel):
+    on: bool
+
+
+@router.put("/share-ratings")
+def set_share_ratings(
+    body: ShareRatingsIn, user: User = Depends(current_user), db: Session = Depends(get_session)
+) -> dict:
+    """Let everyone here see this person's ratings in "Our house", or not."""
+    user = db.get(User, user.id)
+    user.share_ratings = body.on
+    db.commit()
+    return {"share_ratings": user.shares_ratings}
 
 
 @router.get("/export")

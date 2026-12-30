@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import App from './App.jsx';
@@ -91,7 +91,9 @@ describe('Bring my games', () => {
     renderAt('/import');
     const user = userEvent.setup();
     expect(await screen.findByRole('link', { name: 'Download the example file' })).toHaveAttribute('href', '/api/me/import/example.csv');
-    await user.upload(screen.getByLabelText('Choose a CSV file…'), new File(['platform,name'], 'mine.csv', { type: 'text/csv' }));
+    // Reading a RomM is for admins: the server visits the address given.
+    expect(screen.queryByRole('heading', { name: 'From RomM' })).not.toBeInTheDocument();
+    await user.upload(screen.getByLabelText('Choose a file…'), new File(['platform,name'], 'mine.csv', { type: 'text/csv' }));
 
     const ready = await screen.findByRole('region', { name: 'Ready to add: 2 games' });
     expect(within(ready).getByText('Yours now: Wanted')).toBeInTheDocument();
@@ -126,13 +128,38 @@ describe('Bring my games', () => {
     });
     renderAt('/import');
     const user = userEvent.setup();
-    await user.upload(await screen.findByLabelText('Choose a CSV file…'), new File([''], 'empty.csv', { type: 'text/csv' }));
+    await user.upload(await screen.findByLabelText('Choose a file…'), new File([''], 'empty.csv', { type: 'text/csv' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('That file is empty.');
+  });
+
+  it('reads my RomM with a token it forgets, and sends LaunchBox files as they are', async () => {
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': { setup_needed: false, user: { ...kid, role: 'admin', is_admin: true } },
+      'POST /api/me/import/romm': preview,
+      'POST /api/me/import/preview': preview,
+    });
+    renderAt('/import');
+    const user = userEvent.setup();
+    const read = await screen.findByRole('button', { name: 'Read my RomM' });
+    expect(read).toBeDisabled();
+    await user.type(screen.getByLabelText('RomM’s address'), 'http://192.168.1.20:8080');
+    const token = screen.getByLabelText('Client token');
+    expect(token).toHaveAttribute('type', 'password');
+    await user.type(token, 'rmm_abc12345');
+    await user.click(read);
+    expect(await screen.findByRole('region', { name: 'Ready to add: 2 games' })).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls.find(([u]) => u === '/api/me/import/romm')[1].body)).toEqual({ address: 'http://192.168.1.20:8080', token: 'rmm_abc12345' });
+    expect(token).toHaveValue('');
+
+    await user.upload(screen.getByLabelText('Choose a file…'), new File(['<LaunchBox/>'], 'Platforms.zip', { type: '' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/me/import/preview')).toBe(true));
+    const sent = fetchMock.mock.calls.find(([u]) => u === '/api/me/import/preview');
+    expect(sent[1].headers['Content-Type']).toBe('application/zip');
   });
 
   it('the saved list keeps the play status a game came without', () => {
     const text = leftOverCsv([row(3, { name: 'Kirby', reason: 'no_status', said: 'On Hold' })]);
-    expect(text).toContain('3,Game Boy,Kirby,,own,,On Hold,"None of The Vault\'s play statuses fits this one');
+    expect(text).toContain('3,Game Boy,Kirby,,own,,On Hold,,"None of The Vault\'s play statuses fits this one');
   });
 
   it('the saved list keeps whether a game is on the shelf or a file', () => {
@@ -143,7 +170,7 @@ describe('Bring my games', () => {
   it('the list of what didn’t come across is a CSV a spreadsheet won’t run', () => {
     const text = leftOverCsv([row(7, { name: '=SUM(A1)', platform: 'Game, Boy', state: 'not_found', reason: 'name' })]);
     expect(text).toBe(
-      "\ufeffline,platform,name,variant,mark,form,play_status,why\r\n7,\"Game, Boy\",'=SUM(A1),,own,,,No game on that console has that name.\r\n",
+      "\ufeffline,platform,name,variant,mark,form,play_status,rating,why\r\n7,\"Game, Boy\",'=SUM(A1),,own,,,,No game on that console has that name.\r\n",
     );
   });
 });

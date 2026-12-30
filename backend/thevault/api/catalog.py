@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from .. import server_settings
 from ..auth import current_user
+from ..catalog import launch_days
 from ..db import get_session
 from ..models import Company, Console, Picture, Series, User
 from ..words import tr
@@ -112,14 +113,28 @@ def card(c: Console, span: Span | None, pictures: dict[int, Picture]) -> dict:
     }
 
 
+def _regions(first_region: str) -> list[str]:
+    return [first_region] + [r for r in server_settings.REGIONS if r != first_region]
+
+
 def releases(c: Console, first_region: str) -> list[dict]:
-    order = [first_region] + [r for r in server_settings.REGIONS if r != first_region]
     out = []
-    for region in order:
+    for region in _regions(first_region):
         day = getattr(c, f"released_{region}")
         if day:
             out.append({"region": region, "name": REGION_NAMES[region], "date": day})
     return out
+
+
+def not_sold(c: Console, first_region: str) -> list[dict]:
+    """The regions this console never went on sale in, as far as the
+    built-in launch-day table knows."""
+    gone = set(launch_days.never_sold(c.slug))
+    return [
+        {"region": r, "name": REGION_NAMES[r]}
+        for r in _regions(first_region)
+        if r in gone and not getattr(c, f"released_{r}")
+    ]
 
 
 @router.get("/consoles")
@@ -162,6 +177,9 @@ def get_console(slug: str, _: User = Depends(current_user), db: Session = Depend
         "maker": {"name": c.maker_name, "slug": maker.slug if maker else None},
         "released": c.released,
         "releases": releases(c, first_region),
+        "not_sold": not_sold(c, first_region),
+        # The Launch games list needs a first day known to the day somewhere.
+        "launch_day": any(len(getattr(c, f"released_{r}") or "") == 10 for r in server_settings.REGIONS),
         "discontinued": c.discontinued,
         "end_status": span.end_status if span else None,
         "units_sold": c.units_sold,

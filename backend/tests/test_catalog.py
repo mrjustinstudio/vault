@@ -3,11 +3,19 @@ from datetime import date
 import pytest
 
 from thevault.api import catalog
+from thevault.catalog import launch_days
 from thevault.catalog.consoles import CONSOLES
 
 from .conftest import client_for, make_user, sign_in
 
 NOW = date.today().year
+
+
+@pytest.fixture(autouse=True)
+def only_wikidata(monkeypatch):
+    """These tests are about what the stand-in Wikidata gives; the built-in
+    launch-day table has its own tests (test_launch_days.py)."""
+    monkeypatch.setattr(launch_days, "_table", lambda: ((), ()))
 
 
 @pytest.fixture

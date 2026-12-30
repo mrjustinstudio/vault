@@ -328,8 +328,9 @@ describe('Menus', () => {
 
     await user.click(open);
     await user.click(within(screen.getByRole('dialog', { name: 'Menu' })).getByRole('link', { name: 'My account' }));
-    expect(screen.queryByRole('dialog', { name: 'Menu' })).not.toBeInTheDocument();
+    // The menu closes when the page changes, which the router does a moment after the click.
     expect(await screen.findByRole('heading', { name: 'Change my password' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Menu' })).not.toBeInTheDocument());
   });
 
   it('keeps focus inside the open menu', async () => {

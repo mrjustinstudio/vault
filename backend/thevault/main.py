@@ -17,7 +17,18 @@ from sqlalchemy.orm import Session
 from starlette.middleware.gzip import GZipMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from . import __version__, logbuffer, migrations, problem_page, setup_code, urlbase, web_pages, words
+from . import (
+    __version__,
+    apikeys,
+    logbuffer,
+    migrations,
+    problem_page,
+    sessions,
+    setup_code,
+    urlbase,
+    web_pages,
+    words,
+)
 from .api import apikeys as apikeys_api
 from .api import auth as auth_api
 from .api import backups as backups_api
@@ -27,12 +38,17 @@ from .api import credits as credits_api
 from .api import data as data_api
 from .api import games as games_api
 from .api import imports as imports_api
+from .api import lists as lists_api
 from .api import marks as marks_api
 from .api import me as me_api
+from .api import own as own_api
 from .api import pictures as pictures_api
 from .api import play as play_api
+from .api import rate as rate_api
 from .api import search as search_api
 from .api import settings as settings_api
+from .api import suggest as suggest_api
+from .api import sync as sync_api
 from .api import system as system_api
 from .api import users as users_api
 from .api.bounds import DB_MAX
@@ -108,6 +124,7 @@ async def lifespan(app: FastAPI):
         yield
         return
     _first_start_notes()
+    _fix_launch_days()
     runner.mark_interrupted()
     if settings.background_jobs:
         runner.start_schedule()
@@ -123,6 +140,19 @@ WIDE_PROXIES = (
     "can choose the visitor address The Vault sees. Set it to your reverse proxy's own "
     "address instead."
 )
+
+
+def _fix_launch_days() -> None:
+    """The hand-kept launch days go on at once after an update, not only at
+    the next Wikidata reading. A busy database just means next time."""
+    from .services import reference
+
+    try:
+        with SessionLocal() as db:
+            if changed := reference.fix_launch_days(db):
+                log.info("Launch days: %s consoles took days from the built-in table", changed)
+    except Exception:
+        log.exception("Couldn't put the built-in launch days on the consoles; trying again at the next start")
 
 
 def _first_start_notes() -> None:
@@ -185,6 +215,32 @@ def _mark_admin_only(app: FastAPI) -> None:
     app.openapi = openapi
 
 
+# No request body is read past this, signed in or not: without a limit,
+# anyone who can reach the server could send one of any size and it would be
+# kept in memory. Bigger ones get 413. Everything but the uploads is a few KB
+# (a phone's sync is at most 100 marks); the backup and game-list uploads
+# and saving a whole imported list set their own (api/backups.py,
+# api/imports.py).
+MAX_BODY = 1024 * 1024
+
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _cross_site_change(request: Request) -> bool:
+    """A change to the API sent by a page of another site with the browser's
+    sign-in cookie. Another address under the same parent domain counts
+    (the other apps on the same server name are "same-site"), since
+    SameSite=Lax cookies go with those. The browser says where a request
+    came from in Sec-Fetch-Site; its own page says same-origin. An API key
+    in a header can't be added by another site's page, so those pass, and
+    so do clients that send no Sec-Fetch-Site (scripts, the phone app)."""
+    if request.method not in UNSAFE_METHODS or request.headers.get(apikeys.HEADER) is not None:
+        return False
+    if not urlbase.route_path(request.scope).startswith("/api/"):
+        return False
+    return request.headers.get("sec-fetch-site") in ("cross-site", "same-site")
+
+
 def create_app() -> FastAPI:
     # A bad THEVAULT_URL_BASE stops the start here, with a message that says why.
     prefix = urlbase.base()
@@ -196,12 +252,14 @@ def create_app() -> FastAPI:
         version=__version__,
         description=(
             "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login "
-            "(a session cookie), or send an API key from Settings > API as the X-Api-Key header. "
+            '(a session cookie; with "token": true, a token to send as Authorization: Bearer, '
+            "as the phone app does), or send an API key from Settings > API as the X-Api-Key header. "
             "A key acts as the admin who made it, except that it can't make or revoke keys, change "
             "passwords, or upload and restore backups. An operation marked x-admin-only answers "
             "403 to a profile that isn't an admin."
         ),
         lifespan=lifespan,
+        max_body_size=MAX_BODY,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -234,7 +292,17 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        if _cross_site_change(request):
+            response = JSONResponse(
+                {
+                    "detail": words.tr(
+                        "That change came from another site, so it was refused. Make it on The Vault's own page."
+                    )
+                },
+                status_code=403,
+            )
+        else:
+            response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -267,6 +335,11 @@ def create_app() -> FastAPI:
         apikeys_api,
         me_api,
         imports_api,
+        own_api,
+        rate_api,
+        suggest_api,
+        lists_api,
+        sync_api,
     ):
         app.include_router(module.router, prefix="/api")
 
@@ -389,7 +462,7 @@ def reset_password(username: str) -> int:
         user.password_hash = hash_password(temp)
         user.must_change_password = True
         user.is_active = True
-        user.session_epoch += 1
+        sessions.end_everywhere(db, user)
         db.commit()
     print(f"Temporary password for {username}: {temp}")
     print("It has to be changed at the next sign-in.")

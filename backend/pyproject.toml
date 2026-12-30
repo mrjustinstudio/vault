@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "thevault"
-version = "0.10.0-beta.2"
+version = "0.10.0-beta.3"
 description = "The Vault: every console, every game, and the timeline that ties them together"
 requires-python = ">=3.11"
 license = { text = "GPL-3.0-or-later" }
@@ -49,4 +49,4 @@ testpaths = ["tests"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI's dependency markers are meant to sit in parameter defaults.
-extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Body"]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Body", "fastapi.Security"]

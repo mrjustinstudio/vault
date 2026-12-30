@@ -93,7 +93,7 @@ function Choice({ label, options, value, onChange }) {
 const MAX_WITH = 10;
 
 // Who's playing: you, and anyone here who turned on picking together.
-function WhoIsPlaying({ people, chosen, onChange }) {
+export function WhoIsPlaying({ people, chosen, onChange }) {
   if (!people) return null;
   if (people.people.length === 0) {
     return (
@@ -106,6 +106,18 @@ function WhoIsPlaying({ people, chosen, onChange }) {
           </Link>
           {t(', under Picking games together.')}
         </p>
+      </div>
+    );
+  }
+  if (people.own_switch_needed && !people.pick_together) {
+    // The server is set to need your own switch on too (models.py).
+    return (
+      <div className="space-y-1.5">
+        <p className="text-sm text-muted">{t("Who's playing")}</p>
+        <p className="text-sm text-muted">{t('To pick with others, turn on picking games together on My account first.')}</p>
+        <Link to="/account" className="text-sm underline underline-offset-2 hover:decoration-2">
+          {t('My account')}
+        </Link>
       </div>
     );
   }
@@ -131,7 +143,11 @@ function WhoIsPlaying({ people, chosen, onChange }) {
           </button>
         ))}
       </div>
-      {chosen.length > 0 && <p className="text-xs text-muted">{t("Their shelves count too, and so do the games they've finished.")}</p>}
+      {chosen.length > 0 && (
+        <p className="text-xs text-muted">
+          {t("Their shelves count too, and so do the games they've finished. “Owned” means you own it; “Theirs” means one of them does.")}
+        </p>
+      )}
       {full && <p className="text-xs text-muted">{t('Up to {n} people can pick with you at once.', { n: MAX_WITH })}</p>}
     </div>
   );
@@ -143,8 +159,15 @@ function scoreText(g) {
   return g.score == null ? null : t('Score {n}', { n: g.score });
 }
 
+// What picking together adds to a game's tags: "Theirs" when one of the
+// others owns it ("Owned" is always your own).
+function TheirTag({ g }) {
+  if (!g.theirs || g.owned) return null;
+  return <Tag title={t('One of the others playing owns it')}>{t('Theirs')}</Tag>;
+}
+
 // The game "Pick for me" drew, with Another and Open.
-function Picked({ pick, busy, onAnother }) {
+function Picked({ pick, busy, onAnother, together }) {
   // The heading takes the focus when a game is drawn, so a screen reader
   // reads it out and the keyboard carries on from there.
   const heading = useRef(null);
@@ -161,12 +184,12 @@ function Picked({ pick, busy, onAnother }) {
     );
   }
   return (
-    <section aria-label={t('Picked for you')} className="card flex flex-col gap-4 sm:flex-row">
+    <section aria-label={together ? t('Picked for all of you') : t('Picked for you')} className="card flex flex-col gap-4 sm:flex-row">
       <div className="w-32 shrink-0">
         <Poster src={g.poster} title={g.title} />
       </div>
       <div className="min-w-0 flex-1 space-y-2">
-        <p className="shelfmark">{t('Picked for you')}</p>
+        <p className="shelfmark">{together ? t('Picked for all of you') : t('Picked for you')}</p>
         <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold focus:outline-none">
           {g.title}
         </h2>
@@ -175,6 +198,7 @@ function Picked({ pick, busy, onAnother }) {
           {g.year && <Tag>{g.year}</Tag>}
           {g.score != null && <Tag tone="copper">{scoreText(g)}</Tag>}
           <OwnTags g={g} />
+          <TheirTag g={g} />
         </p>
         {g.genres.length > 0 && <p className="text-sm text-muted">{g.genres.join(' · ')}</p>}
         {pick.again && <p className="text-sm text-muted">{t("That's every match: starting over.")}</p>}
@@ -349,7 +373,7 @@ export default function Play() {
           {notice}
         </p>
       )}
-      <Picked pick={pick} busy={picking} onAnother={pickOne} />
+      <Picked pick={pick} busy={picking} onAnother={pickOne} together={ask.with.length > 0} />
 
       {error && (
         <p role="alert" className="text-sm text-danger">
@@ -379,7 +403,7 @@ export default function Play() {
         <PosterGrid
           games={page.games}
           linkFor={linkFor}
-          under={(g) => [g.console.short_name, g.year, scoreText(g)].filter(Boolean).join(' · ')}
+          under={(g) => [g.console.short_name, g.year, scoreText(g), g.theirs && !g.owned && t('Theirs')].filter(Boolean).join(' · ')}
         />
       )}
       {loaded && page.games.length > 0 && view === 'list' && (
@@ -398,6 +422,7 @@ export default function Play() {
                     </Tag>
                   )}
                   <OwnTags g={g} />
+                  <TheirTag g={g} />
                   <Tag title={g.console.name}>{g.console.short_name}</Tag>
                   {g.year && <Tag>{g.year}</Tag>}
                 </span>

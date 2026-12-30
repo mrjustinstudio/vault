@@ -1,5 +1,6 @@
 from collections import Counter
 from datetime import timedelta
+from unittest.mock import ANY
 
 import httpx
 import pytest
@@ -168,6 +169,7 @@ def test_own_and_want_marks(app, admin_client, arcadarr):
     r = kid.put("/api/consoles/nes/games/super-mario-bros/mark", json={"mark": "own"})
     assert r.status_code == 200
     assert r.json() == {
+        "id": ANY,
         "mark": "own",
         "form": None,
         "server": None,
@@ -177,6 +179,7 @@ def test_own_and_want_marks(app, admin_client, arcadarr):
         "play": None,
     }
     assert kid.put("/api/consoles/nes/games/the-legend-of-zelda/mark", json={"mark": "want"}).json() == {
+        "id": ANY,
         "mark": "want",
         "form": None,
         "server": "wanted",

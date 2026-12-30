@@ -19,24 +19,22 @@
         "title": "ContactIn",
         "type": "object"
       },
-      "Credentials": {
+      "ControllerStyleIn": {
         "properties": {
-          "password": {
-            "maxLength": 256,
-            "title": "Password",
-            "type": "string"
-          },
-          "username": {
-            "maxLength": 64,
-            "title": "Username",
-            "type": "string"
+          "style": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style"
           }
         },
-        "required": [
-          "username",
-          "password"
-        ],
-        "title": "Credentials",
+        "title": "ControllerStyleIn",
         "type": "object"
       },
       "DeleteMe": {
@@ -64,6 +62,28 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HideIn": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "skip",
+              "not_for_me"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "on": {
+            "default": true,
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "HideIn",
         "type": "object"
       },
       "ImportIn": {
@@ -140,7 +160,8 @@
                   "playing",
                   "finished",
                   "backlog",
-                  "dropped"
+                  "dropped",
+                  "played"
                 ],
                 "type": "string"
               },
@@ -149,6 +170,19 @@
               }
             ],
             "title": "Play"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
           },
           "started_on": {
             "anyOf": [
@@ -200,6 +234,59 @@
           }
         },
         "title": "LanguageIn",
+        "type": "object"
+      },
+      "MarkChange": {
+        "properties": {
+          "at": {
+            "description": "When the person made it, with its time zone (UTC when left out)",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "form": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shelf",
+                  "file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form"
+          },
+          "game_id": {
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Game Id",
+            "type": "integer"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own",
+                  "want"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          }
+        },
+        "required": [
+          "game_id",
+          "mark",
+          "at"
+        ],
+        "title": "MarkChange",
         "type": "object"
       },
       "MarkIn": {
@@ -334,7 +421,8 @@
                   "playing",
                   "finished",
                   "backlog",
-                  "dropped"
+                  "dropped",
+                  "played"
                 ],
                 "type": "string"
               },
@@ -351,6 +439,28 @@
         "title": "PlayIn",
         "type": "object"
       },
+      "RatingIn": {
+        "properties": {
+          "rating": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          }
+        },
+        "required": [
+          "rating"
+        ],
+        "title": "RatingIn",
+        "type": "object"
+      },
       "RestoreBody": {
         "properties": {
           "confirm": {
@@ -360,6 +470,28 @@
           }
         },
         "title": "RestoreBody",
+        "type": "object"
+      },
+      "RommIn": {
+        "properties": {
+          "address": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "token"
+        ],
+        "title": "RommIn",
         "type": "object"
       },
       "ServerGamesIn": {
@@ -494,6 +626,69 @@
           "password"
         ],
         "title": "SetupForm",
+        "type": "object"
+      },
+      "ShareRatingsIn": {
+        "properties": {
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "ShareRatingsIn",
+        "type": "object"
+      },
+      "SignInForm": {
+        "properties": {
+          "device": {
+            "default": "",
+            "description": "What the sign-in is shown as on My account, such as \"The Vault app · Android\"",
+            "maxLength": 64,
+            "title": "Device",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 256,
+            "title": "Password",
+            "type": "string"
+          },
+          "token": {
+            "default": false,
+            "description": "Give a token to send as Authorization: Bearer (the phone app), not a cookie",
+            "title": "Token",
+            "type": "boolean"
+          },
+          "username": {
+            "maxLength": 64,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "SignInForm",
+        "type": "object"
+      },
+      "SyncIn": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/MarkChange"
+            },
+            "maxItems": 100,
+            "title": "Changes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "SyncIn",
         "type": "object"
       },
       "TwitchIn": {
@@ -676,6 +871,11 @@
         "name": "X-Api-Key",
         "type": "apiKey"
       },
+      "PhoneToken": {
+        "description": "The token POST /api/auth/login gives with \"token\": true (the phone app). GET /api/auth/status gives a fresh one each time; each is good for 30 days.",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "Session": {
         "description": "The session cookie POST /api/auth/login sets.",
         "in": "cookie",
@@ -685,9 +885,9 @@
     }
   },
   "info": {
-    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, or upload and restore backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin.",
+    "description": "The Vault's own API, the one its web pages use. Sign in with POST /api/auth/login (a session cookie; with \"token\": true, a token to send as Authorization: Bearer, as the phone app does), or send an API key from Settings > API as the X-Api-Key header. A key acts as the admin who made it, except that it can't make or revoke keys, change passwords, or upload and restore backups. An operation marked x-admin-only answers 403 to a profile that isn't an admin.",
     "title": "The Vault",
-    "version": "0.10.0-beta.2"
+    "version": "0.10.0-beta.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -714,6 +914,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "List Keys",
@@ -764,6 +967,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Make Key",
@@ -810,6 +1016,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Revoke Key",
@@ -821,12 +1030,13 @@
     },
     "/api/auth/login": {
       "post": {
+        "description": "Sign in. Sets the sign-in cookie, or with ``token`` true gives a\ntoken instead (``token`` in the answer) for the phone app to send as\nAuthorization: Bearer. A few wrong passwords from one address slow\nfurther tries down.",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Credentials"
+                "$ref": "#/components/schemas/SignInForm"
               }
             }
           },
@@ -864,6 +1074,7 @@
     },
     "/api/auth/logout": {
       "post": {
+        "description": "Signs this browser (or phone) out, and ends its sign-in on the server,\nso a copy of the cookie or token stops working too.",
         "operationId": "logout_api_auth_logout_post",
         "responses": {
           "200": {
@@ -885,9 +1096,44 @@
         ]
       }
     },
+    "/api/auth/logout-everywhere": {
+      "post": {
+        "description": "Signs you out on every browser and phone, this one too, without\nchanging your password.",
+        "operationId": "logout_everywhere_api_auth_logout_everywhere_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Logout Everywhere Api Auth Logout Everywhere Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Logout Everywhere",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/password": {
       "post": {
-        "description": "Change your own password. Signs out your other sessions.",
+        "description": "Change your own password. Signs out your other sessions. From the\nphone app (a token), the answer has the phone's new ``token``.",
         "operationId": "change_password_api_auth_password_post",
         "requestBody": {
           "content": {
@@ -929,6 +1175,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Change Password",
@@ -981,8 +1230,93 @@
         ]
       }
     },
+    "/api/auth/sign-ins": {
+      "get": {
+        "description": "Where you are signed in, the one most lately used first. Only the\nbrowser and system are kept, never an address.",
+        "operationId": "sign_ins_api_auth_sign_ins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sign Ins Api Auth Sign Ins Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Sign Ins",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sign-ins/{sign_in_id}": {
+      "delete": {
+        "description": "Signs one place out, such as a lost phone. Signing out this one\nclears its cookie too.",
+        "operationId": "end_sign_in_api_auth_sign_ins__sign_in_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sign_in_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Sign In Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "End Sign In",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/status": {
       "get": {
+        "description": "Who is signed in, and whether the first admin still has to be made.\nWith the phone app's token, also a fresh token (``token``), good for\nanother 30 days: keep it in place of the old one.",
         "operationId": "status_api_auth_status_get",
         "responses": {
           "200": {
@@ -1027,6 +1361,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "List Backups",
@@ -1057,6 +1394,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Back Up Now",
@@ -1090,6 +1430,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Upload Backup",
@@ -1134,6 +1477,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Delete Backup",
@@ -1181,6 +1527,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Download Backup",
@@ -1244,6 +1593,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Restore Backup",
@@ -1251,6 +1603,37 @@
           "backups"
         ],
         "x-admin-only": true
+      }
+    },
+    "/api/catalog/compact": {
+      "get": {
+        "description": "Every game a search can find, as ``[id, console_id, title, variant,\nregions, other_titles]`` (regions from \"na\", \"eu\", \"jp\"; other_titles the\nnames it has elsewhere, or null), and the consoles as ``[id, slug, name,\nshort_name]``. About 560 KB compressed for the whole catalog.",
+        "operationId": "catalog_compact_api_catalog_compact_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The games and consoles, or 304 when the ETag sent still fits"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Catalog Compact",
+        "tags": [
+          "phone"
+        ]
       }
     },
     "/api/companies/{slug}": {
@@ -1297,6 +1680,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Company",
@@ -1328,6 +1714,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Read",
@@ -1380,6 +1769,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Set Contact",
@@ -1412,6 +1804,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Forget Igdb",
@@ -1463,6 +1858,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Save Igdb",
@@ -1520,6 +1918,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Forget",
@@ -1585,6 +1986,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Check And Save",
@@ -1617,6 +2021,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "List Consoles",
@@ -1669,6 +2076,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Console",
@@ -1777,7 +2187,8 @@
                     "playing",
                     "finished",
                     "backlog",
-                    "dropped"
+                    "dropped",
+                    "played"
                   ],
                   "type": "string"
                 },
@@ -1843,6 +2254,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "List Games",
@@ -1904,11 +2318,80 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Game",
         "tags": [
           "games"
+        ]
+      }
+    },
+    "/api/consoles/{slug}/games/{game_slug}/hide": {
+      "put": {
+        "description": "Set the game aside for this person (skipped, or Not for me), or bring it back.",
+        "operationId": "set_hidden_api_consoles__slug__games__game_slug__hide_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "game_slug",
+            "required": true,
+            "schema": {
+              "title": "Game Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Set Hidden",
+        "tags": [
+          "ratings"
         ]
       }
     },
@@ -1975,6 +2458,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Set Mark",
@@ -2047,9 +2533,87 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Set Play",
+        "tags": [
+          "marks"
+        ]
+      }
+    },
+    "/api/consoles/{slug}/games/{game_slug}/rating": {
+      "put": {
+        "description": "Rate the game 0 to 100, or take the rating away. Rating a game with\nno play status marks it Played; taking the rating away keeps the status.",
+        "operationId": "set_rating_api_consoles__slug__games__game_slug__rating_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "game_slug",
+            "required": true,
+            "schema": {
+              "title": "Game Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Rating Api Consoles  Slug  Games  Game Slug  Rating Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Set Rating",
         "tags": [
           "marks"
         ]
@@ -2078,6 +2642,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Credits",
@@ -2110,6 +2677,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Empty Pictures",
@@ -2161,6 +2731,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Set Pictures",
@@ -2194,6 +2767,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Check Requestarr",
@@ -2226,6 +2802,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Status",
@@ -2285,6 +2864,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Refresh",
@@ -2292,6 +2874,303 @@
           "data"
         ],
         "x-admin-only": true
+      }
+    },
+    "/api/games/{game_id}": {
+      "get": {
+        "description": "Where a game from the compact list lives: its console's slug and its\nown, which its page and the mark buttons use.",
+        "operationId": "game_by_id_api_games__game_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Game Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Game By Id Api Games  Game Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Game By Id",
+        "tags": [
+          "phone"
+        ]
+      }
+    },
+    "/api/lists": {
+      "get": {
+        "operationId": "choices_api_lists_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Choices Api Lists Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Choices",
+        "tags": [
+          "lists"
+        ]
+      }
+    },
+    "/api/lists/{kind}": {
+      "get": {
+        "description": "Best first (launch games: by console, then title). For launch games,\neach game says the regions and days it was out on the console's first\nday. On All consoles (no `console`), a game on several consoles shows\nonce, and `consoles` lists them all, first one first.",
+        "operationId": "one_list_api_lists__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "best",
+                "launch",
+                "japan",
+                "four"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "console",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Console"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "na",
+                    "eu",
+                    "jp"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Region"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_ratings",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Min Ratings",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "have",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "ours"
+              ],
+              "title": "Have",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response One List Api Lists  Kind  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "One List",
+        "tags": [
+          "lists"
+        ]
+      }
+    },
+    "/api/me/controller-style": {
+      "put": {
+        "description": "The controller this person's ratings are drawn with.",
+        "operationId": "set_controller_style_api_me_controller_style_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControllerStyleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Controller Style Api Me Controller Style Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Set Controller Style",
+        "tags": [
+          "me"
+        ]
       }
     },
     "/api/me/delete": {
@@ -2329,6 +3208,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Delete My Profile",
@@ -2357,6 +3239,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Export My Data",
@@ -2385,6 +3270,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Export My List",
@@ -2395,7 +3283,7 @@
     },
     "/api/me/games": {
       "get": {
-        "description": "The games this person owns, wants, or has a play status on, console\nby console.",
+        "description": "The games this person owns, wants, has a play status on or rated,\nconsole by console; rated ones best first.",
         "operationId": "my_games_api_me_games_get",
         "parameters": [
           {
@@ -2410,7 +3298,9 @@
                 "playing",
                 "finished",
                 "backlog",
-                "dropped"
+                "dropped",
+                "played",
+                "rated"
               ],
               "title": "List",
               "type": "string"
@@ -2488,6 +3378,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "My Games",
@@ -2516,6 +3409,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Example File",
@@ -2558,12 +3454,71 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Preview Import",
         "tags": [
           "me"
         ]
+      }
+    },
+    "/api/me/import/romm": {
+      "post": {
+        "description": "Reads every game in the person's RomM (GET /api/roms, their own\nstatus and rating with each) and says what each matched, like a file.\nThe token is used for this reading only: never saved or written to the\nlogs. Nothing is saved here. Admins only: the server goes to whatever\naddress is given, and its answers would let anyone map the home\nnetwork from inside.",
+        "operationId": "preview_romm_api_me_import_romm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RommIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Romm Api Me Import Romm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Preview Romm",
+        "tags": [
+          "me"
+        ],
+        "x-admin-only": true
       }
     },
     "/api/me/import/save": {
@@ -2610,6 +3565,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Save Import",
@@ -2662,11 +3620,135 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Set Language",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/marks": {
+      "get": {
+        "description": "This person's marks: all of them, or with ``since`` only those changed\nsince then, plus the games whose mark was taken off. Keep ``next`` and\nsend it as ``since`` next time.",
+        "operationId": "my_marks_api_me_marks_get",
+        "parameters": [
+          {
+            "description": "The `next` of the last answer: only what changed since",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next` of the last answer: only what changed since",
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response My Marks Api Me Marks Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "My Marks",
+        "tags": [
+          "phone"
+        ]
+      }
+    },
+    "/api/me/marks/sync": {
+      "post": {
+        "description": "Marks made on the phone. For each game the last change made wins.\n``lost`` gives the server's mark for each change that lost (mark null\nwhen it was taken off here); ``unknown`` the game ids this server\ndoesn't have.",
+        "operationId": "sync_marks_api_me_marks_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sync Marks Api Me Marks Sync Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Sync Marks",
+        "tags": [
+          "phone"
         ]
       }
     },
@@ -2714,6 +3796,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Set Pick Together",
@@ -2766,11 +3851,126 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Set Server Games",
         "tags": [
           "marks"
+        ]
+      }
+    },
+    "/api/me/share-ratings": {
+      "put": {
+        "description": "Let everyone here see this person's ratings in \"Our house\", or not.",
+        "operationId": "set_share_ratings_api_me_share_ratings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareRatingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Share Ratings Api Me Share Ratings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Set Share Ratings",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/own": {
+      "get": {
+        "description": "The games whose names match ``q``, closest first, each with where this\nperson has it and whether someone else here wants it.",
+        "operationId": "own_check_api_own_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Own Check Api Own Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Own Check",
+        "tags": [
+          "own"
         ]
       }
     },
@@ -2824,6 +4024,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Igdb Picture",
@@ -2874,6 +4077,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Picture",
@@ -3065,6 +4271,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Matches",
@@ -3142,6 +4351,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Choices",
@@ -3174,6 +4386,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "People",
@@ -3354,11 +4569,125 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Pick",
         "tags": [
           "play"
+        ]
+      }
+    },
+    "/api/rate/known": {
+      "get": {
+        "description": "Well-known games to rate from the consoles given (slugs, comma\nbetween), or from the consoles this person has the most games on.\nLeaves out games they rated or skipped.",
+        "operationId": "known_games_api_rate_known_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "consoles",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Consoles"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Known Games Api Rate Known Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Known Games",
+        "tags": [
+          "ratings"
+        ]
+      }
+    },
+    "/api/rate/skipped": {
+      "delete": {
+        "description": "Bring back every game this person skipped on Rate games you know.",
+        "operationId": "forget_skipped_api_rate_skipped_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Forget Skipped Api Rate Skipped Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Forget Skipped",
+        "tags": [
+          "ratings"
         ]
       }
     },
@@ -3407,6 +4736,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Search",
@@ -3459,11 +4791,45 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Series",
         "tags": [
           "search"
+        ]
+      }
+    },
+    "/api/server/games": {
+      "get": {
+        "description": "What's on the server, read from Arcadarr every hour: ``[game_id,\nstatus]``, status \"owned\" (it has the files) or \"wanted\" (Arcadarr is\nlooking for it).",
+        "operationId": "server_games_api_server_games_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The server's games, or 304 when the ETag sent still fits"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Server Games",
+        "tags": [
+          "phone"
         ]
       }
     },
@@ -3491,6 +4857,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Read Settings",
@@ -3540,6 +4909,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Write Settings",
@@ -3547,6 +4919,143 @@
           "settings"
         ],
         "x-admin-only": true
+      }
+    },
+    "/api/suggestions": {
+      "get": {
+        "description": "For you (games someone here has, that you haven't played) or Worth\nlooking for (games nobody here has), best first, each with why. Under\nfive ratings, `enough` is false and the best-rated games come instead.",
+        "operationId": "suggestions_api_suggestions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "for_you",
+              "enum": [
+                "for_you",
+                "worth"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "People picking with you: their ids from /api/play/people",
+            "in": "query",
+            "name": "with",
+            "required": false,
+            "schema": {
+              "description": "People picking with you: their ids from /api/play/people",
+              "items": {
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 10,
+              "title": "With",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Suggestions Api Suggestions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Suggestions",
+        "tags": [
+          "suggestions"
+        ]
+      }
+    },
+    "/api/suggestions/not-for-me": {
+      "delete": {
+        "description": "Bring back every game this person said was not for them.",
+        "operationId": "bring_back_api_suggestions_not_for_me_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Bring Back Api Suggestions Not For Me Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "Session": []
+          },
+          {
+            "PhoneToken": []
+          }
+        ],
+        "summary": "Bring Back",
+        "tags": [
+          "suggestions"
+        ]
       }
     },
     "/api/system/badge": {
@@ -3573,6 +5082,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Badge",
@@ -3606,6 +5118,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Diagnostics",
@@ -3698,6 +5213,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "List Events",
@@ -3751,6 +5269,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Clear Logs",
@@ -3862,6 +5383,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Logs",
@@ -3894,6 +5418,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Log Files",
@@ -3943,6 +5470,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Download Log File",
@@ -3976,6 +5506,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Overview",
@@ -4009,6 +5542,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Restart",
@@ -4042,6 +5578,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Status",
@@ -4074,6 +5613,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Update",
@@ -4107,6 +5649,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Check Update Now",
@@ -4140,6 +5685,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Update History",
@@ -4175,6 +5723,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "List Users",
@@ -4225,6 +5776,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Create User",
@@ -4271,6 +5825,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Delete User",
@@ -4324,6 +5881,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get User",
@@ -4387,6 +5947,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Update User",
@@ -4453,6 +6016,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Reset Password",
@@ -4508,6 +6074,9 @@
           },
           {
             "Session": []
+          },
+          {
+            "PhoneToken": []
           }
         ],
         "summary": "Get Year",

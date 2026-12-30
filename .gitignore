@@ -23,3 +23,12 @@ quality/state/
 quality/results/
 quality/report/
 quality/lighthouse/
+
+# The phone app (mobile/): packages, Expo's own files, builds, and each
+# builder's own app IDs (copy app.local.example.json to app.local.json)
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/android/
+mobile/ios/
+mobile/app.local.json

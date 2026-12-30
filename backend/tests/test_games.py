@@ -1,5 +1,6 @@
 import json
 import os
+from unittest.mock import ANY
 
 import pytest
 from sqlalchemy import select
@@ -278,6 +279,7 @@ def test_console_game_list(admin_client, lists):
         "versions": 3,
         "cover": None,
         "poster": None,
+        "id": ANY,
         "mark": None,
         "form": None,
         "server": None,

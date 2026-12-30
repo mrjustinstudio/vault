@@ -28,6 +28,7 @@ ACTIONS = frozenset(
     {
         "setup.admin",
         "account.password",
+        "account.sign_out_everywhere",
         "account.delete",
         "account.import",
         "user.add",

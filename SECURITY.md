@@ -2,7 +2,12 @@
 
 ## Reporting a problem
 
-Please don't report security problems in public issues. Email **hello@mrjustin.studio** with:
+Please don't report security problems in public issues. Report them privately, either way:
+
+- On GitHub: the repository's **Security** tab, then **Report a vulnerability**.
+- By email to **hello@mrjustin.studio**.
+
+Please include:
 
 1. What the problem is, and what someone could do with it.
 2. The steps to show it, and The Vault version (Settings shows it, or the image tag you run).
@@ -13,8 +18,9 @@ thank you, unless you'd rather not be named.
 
 ## Supported versions
 
-Only the newest release gets security fixes. The Vault is in beta (0.x), so please stay on the
-latest version.
+Security fixes go to the newest release, and to the version the `latest` image tag points to
+(0.9.x until a stable 0.10 is out; 0.9.1 was such a fix). The Vault is in beta (0.x), so please
+stay on the newest version of the one you run.
 
 ## Good to know when you run it
 

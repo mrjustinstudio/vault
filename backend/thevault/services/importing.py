@@ -2,9 +2,14 @@
 row matched before anything is added, add only what the person confirms and only
 to their own list, make a backup first, and never make doubles.
 
-The first way in is a CSV file: The Vault's own (the one "Export my list"
-writes), or one made by another app with at least a name and a platform
-column, such as Playnite's. Each row is matched to one game here: by
+Three ways in, all ending in the same preview:
+1. A CSV file: The Vault's own (the one "Export my list" writes), or one
+   made by another app with at least a name and a platform column, such as
+   Playnite's.
+2. LaunchBox's own files: a platform file from LaunchBox\\Data\\Platforms,
+   or a zip of that folder (read_any finds out which it was given).
+3. RomM, through its API: the address and a read-only client token the
+   person makes in RomM, used for that one reading and never kept. Each row is matched to one game here: by
 platform, then by name the way IGDB names are matched. Rows that fit more
 than one game are left for the person to choose; nothing is saved until
 they confirm, and then only on their own profile.
@@ -17,14 +22,20 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
+import time
+import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from xml.parsers import expat
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import __version__
 from ..models import (
     FORM_FILE,
     FORM_SHELF,
@@ -32,19 +43,28 @@ from ..models import (
     MARK_OWN,
     MARK_WANT,
     PLAY_STATUSES,
+    RATING_MAX,
     Console,
     Game,
+    IgdbMatch,
     Mark,
     Play,
     User,
 )
+from ..sources import http as net
 from ..text import name_key
 from ..words import keep
-from . import requesting
+from . import marking, requesting
 from .igdb import game_titles, loose_key, match_key
 
 # A CSV this big is about 100,000 games; bigger is not a game list.
 MAX_BYTES = 8 * 1024 * 1024
+# LaunchBox's files say much more about each game (about 3 kB): a file or a
+# zip may be this big, and the zip may unpack to UNZIPPED at most.
+UPLOAD_MAX_BYTES = 48 * 1024 * 1024
+# About 50,000 games (MAX_ROWS) of LaunchBox's XML, with room to spare.
+UNZIPPED_MAX_BYTES = 192 * 1024 * 1024
+MAX_FILES = 500
 MAX_ROWS = 50_000
 # How many games a row that fits several offers to choose from.
 MAX_OPTIONS = 8
@@ -54,7 +74,17 @@ CHUNK = 5000
 FIRST_DAY = date(1950, 1, 1)
 
 # The Vault's own columns, in the order "Export my list" writes them.
-COLUMNS = ("platform", "name", "variant", "mark", "play_status", "started_on", "finished_on", "form")
+COLUMNS = (
+    "platform",
+    "name",
+    "variant",
+    "mark",
+    "play_status",
+    "started_on",
+    "finished_on",
+    "form",
+    "rating",
+)
 
 # Other names for each column, as other apps write them (compared in lower case).
 _HEADERS = {
@@ -74,6 +104,16 @@ _HEADERS = {
     "started_on": ("started_on", "started on", "started"),
     "finished_on": ("finished_on", "finished on", "finished"),
     "form": ("form", "format", "copy", "physical or digital"),
+    # The person's own rating (Playnite's UserScore is 0 to 100 too).
+    "rating": (
+        "rating",
+        "my rating",
+        "user rating",
+        "user score",
+        "userscore",
+        "personal rating",
+        "your rating",
+    ),
 }
 
 _MARKS = {
@@ -87,11 +127,12 @@ _PLAYS = {
     "finished": ("finished", "beaten", "completed", "completed_100", "complete", "100%", "done"),
     "backlog": ("backlog", "backlogged", "not played", "plan to play", "unplayed"),
     "dropped": ("dropped", "abandoned", "retired", "never_playing", "never playing", "won't play"),
+    "played": ("played",),
 }
-# Words that say a game was started or played, but none of ours means that:
-# Playnite's "Played" and "On Hold", RomM's "incomplete". Backlog would say the
-# game is still to be played, so the game comes with no play status.
-_NO_STATUS = frozenset({"played", "on hold", "incomplete"})
+# Words that say a game was started, but none of ours means that: Playnite's
+# "On Hold", RomM's "incomplete". Backlog would say the game is still to be
+# played, so the game comes with no play status.
+_NO_STATUS = frozenset({"on hold", "incomplete"})
 # How someone has a game they own: the cartridge or disc, or a file.
 _FORMS = {
     FORM_SHELF: ("shelf", "cartridge", "cart", "disc", "disk", "physical", "boxed", "loose", "on the shelf"),
@@ -103,7 +144,7 @@ _PLAY_OF = {w: p for p, words in _PLAYS.items() for w in words}
 
 # Words other apps put before a console's name ("Sony PlayStation", "Sega Genesis").
 _MAKERS = frozenset(
-    "atari bandai bally coleco commodore fairchild magnavox mattel microsoft nec nintendo "
+    "atari bandai bally coleco commodore fairchild gce magnavox mattel microsoft nec nintendo "
     "panasonic philips sega snk sony tiger".split()
 )
 # Other names for consoles that the names here don't cover (keys as name_key gives them).
@@ -153,6 +194,10 @@ class ListError(ValueError):
     """The file can't be read as a game list. Its text is a sentence for the person (words.tr)."""
 
 
+class TooBig(ListError):
+    """The file is bigger than a game list of its kind."""
+
+
 @dataclass
 class Row:
     line: int
@@ -167,6 +212,12 @@ class Row:
     said: str | None = None
     started_on: str | None = None
     finished_on: str | None = None
+    # The person's own rating, 0 to 100.
+    rating: int | None = None
+    # Another name for the platform to try (RomM's slug), and the game's
+    # IGDB id when the other app knows it (RomM), tried before the name.
+    also: str = ""
+    igdb_id: int | None = None
     # matched | choose | not_found | skipped
     state: str = "not_found"
     reason: str | None = None
@@ -175,7 +226,7 @@ class Row:
 
 def _decode(data: bytes) -> str:
     if len(data) > MAX_BYTES:
-        raise ListError(keep("That file is too big to be a game list."))
+        raise TooBig(keep("That file is too big to be a game list."))
     for coding in ("utf-8-sig", "cp1252"):
         try:
             return data.decode(coding)
@@ -217,6 +268,34 @@ def _columns(header: list[str]) -> dict[str, int]:
             if key in names and column not in found:
                 found[column] = i
     return found
+
+
+# Scales a rating can be written in as "4/5" or "8/10"; a plain number is out of 100.
+_SCALES = (5, 10, 100)
+
+
+def _rating(value: str) -> int | None:
+    """A rating as 0 to 100: "85", "85%", "4/5" or "8.5/10". None for
+    anything else, which says nothing (the game still comes)."""
+    value = value.strip().rstrip("%").strip()
+    if not value:
+        return None
+    top = 100
+    if "/" in value:
+        value, _, below = value.partition("/")
+        try:
+            top = int(below.strip())
+        except ValueError:
+            return None
+        if top not in _SCALES:
+            return None
+    try:
+        number = float(value.strip())
+    except ValueError:
+        return None
+    if not 0 <= number <= top:
+        return None
+    return round(number * 100 / top)
 
 
 def _day(value: str) -> str | None:
@@ -284,20 +363,415 @@ def read_rows(data: bytes) -> list[Row]:
                 row.play = _PLAY_OF.get(play_word)
                 if row.play is None and row.reason is None:
                     row.reason = "play"
-            if row.play:
+            row.rating = _rating(cell("rating"))
+            if row.rating is not None or row.play:
                 row.started_on = _day(cell("started_on"))
                 row.finished_on = _day(cell("finished_on"))
-            if not row.name or not row.platform:
-                row.state, row.reason = "skipped", "empty"
-            elif row.mark is None and row.play is None:
-                reason = row.reason if row.reason not in (None, "no_status") else "nothing"
-                row.state, row.reason = "skipped", reason
-            rows.append(row)
+            rows.append(_finish(row))
     except csv.Error:
         raise ListError(
             keep("That file isn't a CSV file The Vault can read. Save it as CSV (UTF-8) and try again.")
         ) from None
     return rows
+
+
+def _finish(row: Row) -> Row:
+    """What every way in does last: a rated game was played, and a row with
+    nothing to add is skipped."""
+    if row.rating is not None and row.play is None:
+        row.play = "played"
+        if row.reason == "no_status":
+            row.said = row.reason = None
+    if not row.name or not row.platform:
+        row.state, row.reason = "skipped", "empty"
+    elif row.mark is None and row.play is None:
+        reason = row.reason if row.reason not in (None, "no_status") else "nothing"
+        row.state, row.reason = "skipped", reason
+    return row
+
+
+def read_any(data: bytes) -> list[Row]:
+    """A CSV file, a LaunchBox platform file, or a zip of LaunchBox's files."""
+    if data[:4] == b"PK\x03\x04":
+        return read_launchbox_zip(data)
+    if data.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<":
+        return read_launchbox([data])
+    if len(data) > MAX_BYTES:
+        raise TooBig(keep("That file is too big to be a game list."))
+    return read_rows(data)
+
+
+# A file that defines its own entities could make the reader unpack far more
+# than it was given; LaunchBox's files never do.
+_DOCTYPE = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
+_NOT_LAUNCHBOX = keep(
+    "That file isn't one The Vault can read. Give a CSV file, a platform file from LaunchBox's Data\\Platforms folder, or a zip of that folder."
+)
+
+
+def read_launchbox_zip(data: bytes) -> list[Row]:
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ListError(_NOT_LAUNCHBOX) from None
+    reader = _LaunchBox()
+    files = total = 0
+    with zf:
+        for info in zf.infolist():
+            if info.is_dir() or not info.filename.lower().endswith(".xml"):
+                continue
+            files += 1
+            if files > MAX_FILES:
+                raise ListError(
+                    keep("That zip has too many files. Zip only LaunchBox's Data\\Platforms folder.")
+                )
+            if info.flag_bits & 0x1:
+                raise ListError(keep("That zip has a password. Zip the folder again without one."))
+            total += info.file_size
+            if total > UNZIPPED_MAX_BYTES:
+                raise TooBig(keep("That zip is too big. Zip only LaunchBox's Data\\Platforms folder."))
+            try:
+                with zf.open(info) as f:
+                    # Each file is read a piece at a time and never kept whole.
+                    # The size the zip claims may be a lie: read no more than it.
+                    reader.read(iter(lambda f=f: f.read(READ_CHUNK), b""), limit=info.file_size)
+            except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+                raise ListError(_NOT_LAUNCHBOX) from None
+    if not files:
+        raise ListError(_NOT_LAUNCHBOX)
+    return reader.done()
+
+
+def read_launchbox(files: list[bytes]) -> list[Row]:
+    """The games in LaunchBox platform files (Data\\Platforms\\*.xml). Each
+    game LaunchBox lists is one the person has, as a file. Completed says
+    finished; a game played (PlayCount) or rated says played. Other files
+    in the folder (playlists, settings) have no games and add nothing."""
+    reader = _LaunchBox()
+    for body in files:
+        reader.read((body[at : at + READ_CHUNK] for at in range(0, len(body), READ_CHUNK)), limit=len(body))
+    return reader.done()
+
+
+def _stars(value: str) -> int | None:
+    """LaunchBox's 0 to 5 stars (halves too) as 0 to 100; 0 is no rating."""
+    try:
+        stars = float(value)
+    except ValueError:
+        return None
+    if not 0 < stars <= 5:
+        return None
+    return round(stars * 20)
+
+
+def _count(value: str) -> int:
+    """A count LaunchBox wrote (PlayCount): 0 for anything that isn't plain
+    digits of a sensible length ("²" passes isdigit but isn't a number)."""
+    value = value.strip()
+    if not value or len(value) > 9 or not value.isascii() or not value.isdigit():
+        return 0
+    return int(value)
+
+
+# Pieces a file is read in.
+READ_CHUNK = 64 * 1024
+# Elements and depth one import may have. A big LaunchBox has about 100
+# elements a game, and its games sit two deep; anything near these is not
+# LaunchBox.
+MAX_ELEMENTS = 8_000_000
+MAX_DEPTH = 32
+# The most text kept for one field of a game.
+FIELD_MAX = 4096
+# The parser keeps every different tag and attribute name until it's done,
+# so a file of made-up names is refused early. LaunchBox's own files have
+# about 200 names in all (most of them a game's fields) and no attributes.
+MAX_NAMES = 2000
+MAX_GAME_FIELDS = 500
+MAX_ATTRIBUTES = 16
+MAX_ATTRIBUTE_NAMES = 2000
+# One tag, comment or other piece longer than this is refused: the parser
+# holds it whole until it ends (text in a field is handed over as it comes).
+MAX_PIECE = 1024 * 1024
+
+
+class _Refused(Exception):
+    """The file declares a DOCTYPE or an entity: LaunchBox's files never do."""
+
+
+class _LaunchBox:
+    """Reads LaunchBox's XML with expat, a piece at a time. Only the game
+    being read is in memory, besides the rows made so far: every other
+    element is dropped as soon as it is seen. Refuses any DOCTYPE or entity
+    through the parser's own handlers (so no encoding can hide one), as
+    well as by a byte search, and stops past MAX_ELEMENTS or MAX_DEPTH.
+
+    What the parser keeps until it's done is held down too: different tag
+    and attribute names (MAX_NAMES, MAX_ATTRIBUTE_NAMES), attributes on a
+    tag, fields in a game, and any one piece the parser has to hold whole
+    (MAX_PIECE, counted as bytes fed since a handler last ran)."""
+
+    def __init__(self) -> None:
+        self.rows: list[Row] = []
+        self.found_any = False
+        self.elements = 0
+
+    def read(self, chunks, limit: int) -> None:
+        p = expat.ParserCreate()
+        p.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+        p.StartDoctypeDeclHandler = self._refuse
+        p.EntityDeclHandler = self._refuse
+        p.UnparsedEntityDeclHandler = self._refuse
+        p.ExternalEntityRefHandler = self._refuse
+        p.StartElementHandler = self._start
+        p.EndElementHandler = self._end
+        p.CharacterDataHandler = self._text
+        # Comments, processing instructions and the XML declaration only
+        # say the parser got through one, so a long one is caught below.
+        p.CommentHandler = self._seen
+        p.ProcessingInstructionHandler = self._seen
+        p.XmlDeclHandler = self._seen
+        p.StartCdataSectionHandler = self._seen
+        p.EndCdataSectionHandler = self._seen
+        p.buffer_text = True
+        # Counted for each file: its parser lets go of them when it's done.
+        self.names: set[str] = set()
+        self.attribute_names: set[str] = set()
+        self.depth = 0
+        self.game: dict[str, str] | None = None
+        self.field: str | None = None
+        self.parts: list[str] = []
+        self.size = 0
+        self.unseen = 0
+        size, tail, first = 0, b"", True
+        try:
+            for chunk in chunks:
+                size += len(chunk)
+                if size > limit:
+                    raise ListError(_NOT_LAUNCHBOX)
+                if first:
+                    # UTF-16 or UTF-32 would hide a DOCTYPE from the byte
+                    # search; LaunchBox writes UTF-8.
+                    if chunk[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in chunk[:512]:
+                        raise ListError(_NOT_LAUNCHBOX)
+                    first = False
+                if _DOCTYPE.search(tail + chunk):
+                    raise ListError(_NOT_LAUNCHBOX)
+                tail = chunk[-16:]
+                for at in range(0, len(chunk), READ_CHUNK):
+                    piece = chunk[at : at + READ_CHUNK]
+                    self.unseen += len(piece)
+                    p.Parse(piece, False)
+                    if self.unseen > MAX_PIECE:
+                        raise ListError(_NOT_LAUNCHBOX)
+            p.Parse(b"", True)
+        except (expat.ExpatError, _Refused):
+            raise ListError(_NOT_LAUNCHBOX) from None
+
+    def done(self) -> list[Row]:
+        if not self.found_any:
+            raise ListError(
+                keep("No games in that file. Give the files in LaunchBox's Data\\Platforms folder.")
+            )
+        return self.rows
+
+    def _refuse(self, *_args) -> None:
+        raise _Refused
+
+    def _seen(self, *_args) -> None:
+        self.unseen = 0
+
+    def _start(self, name: str, attrs) -> None:
+        self.unseen = 0
+        self.depth += 1
+        self.elements += 1
+        if self.elements > MAX_ELEMENTS or self.depth > MAX_DEPTH:
+            raise ListError(keep("That file has too many rows. Split it into smaller files."))
+        if name not in self.names:
+            self.names.add(name)
+            if len(self.names) > MAX_NAMES:
+                raise ListError(_NOT_LAUNCHBOX)
+        if attrs:
+            if len(attrs) > MAX_ATTRIBUTES:
+                raise ListError(_NOT_LAUNCHBOX)
+            self.attribute_names.update(attrs)
+            if len(self.attribute_names) > MAX_ATTRIBUTE_NAMES:
+                raise ListError(_NOT_LAUNCHBOX)
+        if self.depth == 2 and name == "Game":
+            self.game = {}
+            self.fields = 0
+        elif self.depth == 3 and self.game is not None:
+            self.fields += 1
+            if self.fields > MAX_GAME_FIELDS:
+                raise ListError(_NOT_LAUNCHBOX)
+            self.field, self.parts, self.size = name, [], 0
+
+    def _text(self, data: str) -> None:
+        self.unseen = 0
+        if self.field is not None and self.size < FIELD_MAX:
+            self.parts.append(data[: FIELD_MAX - self.size])
+            self.size += len(data)
+
+    def _end(self, name: str) -> None:
+        self.unseen = 0
+        if self.depth == 3 and self.field is not None:
+            if self.game is not None:
+                self.game[self.field] = "".join(self.parts).strip()
+            self.field, self.parts = None, []
+        elif self.depth == 2 and self.game is not None:
+            self._add(self.game)
+            self.game = None
+        self.depth -= 1
+
+    def _add(self, f: dict[str, str]) -> None:
+        self.found_any = True
+        if len(self.rows) >= MAX_ROWS:
+            raise ListError(keep("That file has too many rows. Split it into smaller files."))
+        row = Row(
+            line=len(self.rows) + 1,
+            platform=_plain_cell(f.get("Platform")),
+            name=_plain_cell(f.get("Title")),
+            mark=MARK_OWN,
+            form=FORM_FILE if f.get("ApplicationPath") else None,
+        )
+        if f.get("Completed", "").lower() == "true":
+            row.play = "finished"
+        row.rating = _stars(f.get("StarRatingFloat", "")) or _stars(f.get("StarRating", ""))
+        if row.play is None and _count(f.get("PlayCount", "")) > 0:
+            row.play = "played"
+        self.rows.append(_finish(row))
+
+
+# RomM: what rom_user.status says, as ours ("incomplete" says nothing we have).
+_ROMM_STATUS = {
+    "finished": "finished",
+    "completed_100": "finished",
+    "retired": "dropped",
+    "never_playing": "dropped",
+}
+ROMM_PAGE = 1000
+ROMM_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+# The whole reading, however slowly an address answers.
+ROMM_DEADLINE = 300.0
+# One page of 1,000 games is about 3 MB; more than this is not RomM.
+ROMM_MAX_PAGE_BYTES = 32 * 1024 * 1024
+
+
+_TOO_SLOW = keep("RomM took too long to answer. Try again, or check the address.")
+
+
+class RommError(ListError):
+    """RomM couldn't be read: the sentence says why (words.tr)."""
+
+
+def _romm_page(http: httpx.Client, offset: int, deadline: float) -> dict:
+    params = {
+        "limit": ROMM_PAGE,
+        "offset": offset,
+        "order_by": "id",
+        "with_char_index": "false",
+        "with_rom_id_index": "false",
+        "with_provider_metadata": "false",
+    }
+    try:
+        with http.stream("GET", "/api/roms", params=params) as r:
+            if r.status_code in (401, 403):
+                raise RommError(
+                    keep(
+                        "RomM didn't accept that token. Make a new one with the roms.read and roms.user.read scopes."
+                    )
+                )
+            if r.status_code != 200:
+                raise RommError(keep("That address answered, but not like RomM. Check it and try again."))
+            parts, size = [], 0
+            for chunk in r.iter_bytes():
+                parts.append(chunk)
+                size += len(chunk)
+                if time.monotonic() > deadline:
+                    raise RommError(_TOO_SLOW)
+                if size > ROMM_MAX_PAGE_BYTES:
+                    raise RommError(keep("That address answered, but not like RomM. Check it and try again."))
+    except httpx.HTTPError:
+        raise RommError(
+            keep("Couldn't reach RomM at that address. Check it, and that this server can reach it.")
+        ) from None
+    try:
+        page = json.loads(b"".join(parts))
+    except (ValueError, RecursionError):
+        # RecursionError: JSON nested far deeper than RomM's answers ever are.
+        page = None
+    if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+        raise RommError(keep("That address answered, but not like RomM. Check it and try again."))
+    return page
+
+
+def read_romm(address: str, token: str) -> list[Row]:
+    """Every game in the person's RomM, with their own status and rating
+    (rom_user). Only GETs; the token goes to that address only, isn't
+    followed to another one (no redirects) and isn't kept."""
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": f"TheVault/{__version__} (reads a RomM library once, for an import)",
+    }
+    rows: list[Row] = []
+    with httpx.Client(
+        base_url=address.rstrip("/"),
+        headers=headers,
+        timeout=ROMM_TIMEOUT,
+        follow_redirects=False,
+        transport=net.TRANSPORT,
+    ) as http:
+        offset = 0
+        deadline = time.monotonic() + ROMM_DEADLINE
+        while True:
+            if time.monotonic() > deadline:
+                raise RommError(_TOO_SLOW)
+            page = _romm_page(http, offset, deadline)
+            items = page["items"]
+            for rom in items:
+                if not isinstance(rom, dict):
+                    continue
+                if len(rows) >= MAX_ROWS:
+                    raise RommError(keep("That RomM has more games than one import takes."))
+                rows.append(_romm_row(len(rows) + 1, rom))
+            offset += len(items)
+            total = page.get("total")
+            if not items or (isinstance(total, int) and offset >= total) or len(items) < ROMM_PAGE:
+                break
+    return rows
+
+
+def _text(value) -> str:
+    return _plain_cell(value) if isinstance(value, str) else ""
+
+
+def _romm_row(line: int, rom: dict) -> Row:
+    igdb = rom.get("igdb_id")
+    row = Row(
+        line=line,
+        platform=_text(rom.get("platform_display_name")) or _text(rom.get("platform_slug")),
+        also=_text(rom.get("platform_slug")),
+        name=_text(rom.get("name")) or _text(rom.get("fs_name_no_tags")) or _text(rom.get("fs_name")),
+        igdb_id=igdb if isinstance(igdb, int) and not isinstance(igdb, bool) and igdb > 0 else None,
+        mark=MARK_OWN,
+        form=FORM_FILE,
+    )
+    mine = rom.get("rom_user") if isinstance(rom.get("rom_user"), dict) else {}
+    status = mine.get("status")
+    if not isinstance(status, str):
+        status = None
+    if status in _ROMM_STATUS:
+        row.play = _ROMM_STATUS[status]
+    elif status == "incomplete":
+        row.said, row.reason = "incomplete", "no_status"
+    elif mine.get("now_playing") is True:
+        row.play = "playing"
+    elif mine.get("backlogged") is True:
+        row.play = "backlog"
+    rating = mine.get("rating")
+    if isinstance(rating, int) and not isinstance(rating, bool) and 1 <= rating <= 10:
+        row.rating = rating * 10
+    return _finish(row)
 
 
 class Platforms:
@@ -373,6 +847,8 @@ def match(db: Session, rows: list[Row]) -> None:
         if row.state == "skipped":
             continue
         console_id = platforms.find(row.platform)
+        if console_id is None and row.also:
+            console_id = platforms.find(row.also)
         if console_id is None:
             row.state, row.reason = "not_found", "platform"
             continue
@@ -381,8 +857,17 @@ def match(db: Session, rows: list[Row]) -> None:
         names = Names(
             list(db.scalars(select(Game).where(Game.console_id == console_id, Game.listed.is_(True))))
         )
+        by_igdb: dict[int, set[int]] = defaultdict(set)
+        if any(r.igdb_id for r in these):
+            for game_id, igdb_id in db.execute(
+                select(IgdbMatch.game_id, IgdbMatch.igdb_id)
+                .join(Game, Game.id == IgdbMatch.game_id)
+                .where(IgdbMatch.console_id == console_id, Game.listed.is_(True))
+            ):
+                by_igdb[igdb_id].add(game_id)
         for row in these:
-            ids = names.find(row.name)
+            ids = by_igdb.get(row.igdb_id, set()) if row.igdb_id else set()
+            ids = ids or names.find(row.name)
             if row.variant and len(ids) > 1:
                 same = {i for i in ids if names.variant[i] == row.variant.casefold()}
                 ids = same or ids
@@ -430,6 +915,7 @@ class Item:
     started_on: date | None = None
     finished_on: date | None = None
     form: str | None = None
+    rating: int | None = None
 
 
 def save(db: Session, user: User, items: list[Item]) -> dict:
@@ -465,6 +951,7 @@ def save(db: Session, user: User, items: list[Item]) -> dict:
                 if form and row.form is None:
                     # The file says how, where the person hadn't.
                     row.form = form
+                    marking.touched(row)
                     outcomes.add("saved")
                 elif form and row.form != form:
                     outcomes.add("kept")
@@ -477,10 +964,14 @@ def save(db: Session, user: User, items: list[Item]) -> dict:
                 row.request_id = row.request_status = row.request_note = None
                 row.status = MARK_OWN
                 row.form = form
+                marking.touched(row)
                 outcomes.add("saved")
             else:
                 outcomes.add("kept")
-        if item.play in PLAY_STATUSES:
+        rating = item.rating if item.rating is not None and 0 <= item.rating <= RATING_MAX else None
+        # A rated game was played.
+        play = item.play or ("played" if rating is not None else None)
+        if play in PLAY_STATUSES:
             row = plays.get(item.game_id)
             if row is None:
                 started, finished = day(item.started_on), day(item.finished_on)
@@ -490,20 +981,28 @@ def save(db: Session, user: User, items: list[Item]) -> dict:
                     Play(
                         user_id=user.id,
                         game_id=item.game_id,
-                        status=item.play,
+                        status=play,
                         started_on=started,
                         finished_on=finished,
+                        rating=rating,
                     )
                 )
                 outcomes.add("saved")
-            elif row.status == item.play:
-                outcomes.add("same")
             else:
-                outcomes.add("kept")
+                outcomes.add("same" if row.status == play else "kept")
+                # The rating is its own answer: the file's fills one the
+                # person hadn't given, and never changes theirs.
+                if rating is not None and row.rating is None:
+                    row.rating = rating
+                    outcomes.add("saved")
+                elif rating is not None and row.rating != rating:
+                    outcomes.add("kept")
         for result in ("saved", "kept", "same"):
             if result in outcomes:
                 counts[result] += 1
                 break
+    db.flush()
+    marking.forget_removals(db, user)
     db.commit()
     return counts
 
@@ -535,6 +1034,7 @@ def export_rows(db: Session, user: User) -> list[list[str]]:
                 p.started_on.isoformat() if p and p.started_on else "",
                 p.finished_on.isoformat() if p and p.finished_on else "",
                 (rows[g.id].form or "") if g.id in rows and rows[g.id].status == MARK_OWN else "",
+                str(p.rating) if p and p.rating is not None else "",
             ]
         )
     return out
@@ -550,7 +1050,17 @@ def to_csv(rows: list[list[str]]) -> str:
 
 # The example file: a few well-known games, each showing one thing the file can say.
 EXAMPLE = [
-    ["Nintendo Entertainment System", "Super Mario Bros.", "", "own", "finished", "", "1999-12-25", "shelf"],
+    [
+        "Nintendo Entertainment System",
+        "Super Mario Bros.",
+        "",
+        "own",
+        "finished",
+        "",
+        "1999-12-25",
+        "shelf",
+        "90",
+    ],
     [
         "Super Nintendo Entertainment System",
         "Legend of Zelda, The - A Link to the Past",
@@ -560,8 +1070,9 @@ EXAMPLE = [
         "",
         "",
         "",
+        "",
     ],
-    ["Mega Drive / Genesis", "Sonic the Hedgehog", "", "own", "", "", "", "file"],
-    ["PlayStation", "Final Fantasy VII", "", "want", "", "", "", ""],
-    ["Game Boy", "Tetris", "", "", "finished", "", "", ""],
+    ["Mega Drive / Genesis", "Sonic the Hedgehog", "", "own", "", "", "", "file", ""],
+    ["PlayStation", "Final Fantasy VII", "", "want", "", "", "", "", ""],
+    ["Game Boy", "Tetris", "", "", "finished", "", "", "", "4/5"],
 ]

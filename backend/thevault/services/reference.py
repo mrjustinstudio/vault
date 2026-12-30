@@ -18,6 +18,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..catalog import launch_days
 from ..catalog.consoles import CONSOLES
 from ..config import settings
 from ..db import SessionLocal
@@ -84,8 +85,19 @@ def seed_consoles(db: Session) -> dict[str, Console]:
         if row.maker_id is None:
             row.maker_name = d.maker
         row.wikipedia_title = row.wikipedia_title or d.wikipedia
+        launch_days.apply(row)
     db.flush()
     return rows
+
+
+def fix_launch_days(db: Session) -> int:
+    """Puts the hand-kept launch days (catalog/launch_days.py) on every
+    console now, without waiting for the next Wikidata reading. Says how
+    many consoles changed."""
+    changed = sum(launch_days.apply(c) for c in db.scalars(select(Console)))
+    if changed:
+        db.commit()
+    return changed
 
 
 def _save_consoles(
@@ -103,6 +115,7 @@ def _save_consoles(
         row.wikipedia_title = f.wikipedia_title or d.wikipedia
         row.released, row.released_na = f.released, f.released_na
         row.released_eu, row.released_jp = f.released_eu, f.released_jp
+        launch_days.apply(row)
         row.discontinued, row.units_sold = f.discontinued, f.units_sold
         row.follows_qid, row.followed_by_qid = f.follows, f.followed_by
         maker = next((companies[m] for m in f.makers if m in companies), None)

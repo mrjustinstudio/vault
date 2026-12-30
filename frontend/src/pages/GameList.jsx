@@ -9,6 +9,9 @@ import { REQUEST_TAG, requestLines } from '../requests.js';
 import { pressed } from '../pressed.js';
 import { PosterGrid, PosterPlaceholders, ViewSwitch } from '../posters.jsx';
 import { useGameView } from '../useGameView.js';
+import { Controller } from '../controllers.jsx';
+import { styleFor } from '../controllerShapes.js';
+import { useUser } from '../user.js';
 
 // A console's games from the No-Intro and Redump lists: by region, A to Z,
 // or by a search, a page at a time. Each row says whether you own it, want
@@ -45,7 +48,9 @@ export function Tag({ children, title, tone }) {
 
 // Owned, wanted, or on the server, and how a request stands, for a game in
 // any list (DESIGN-RULES.md C: the same tags everywhere).
-export function OwnTags({ g }) {
+export function OwnTags({ g, console: consoleSlug, rating = true }) {
+  const user = useUser();
+  const rated = rating && g.play?.rating != null;
   return (
     <>
       {g.request && REQUEST_TAG[g.request.status] && (
@@ -65,13 +70,21 @@ export function OwnTags({ g }) {
       )}
       {!g.owned && g.server === 'owned' && <Tag title={t("In Arcadarr's library on the server")}>{t('Server')}</Tag>}
       {g.play && PLAY_LABEL[g.play.status] && <Tag title={t('Your play status')}>{PLAY_LABEL[g.play.status]}</Tag>}
+      {rated && (
+        <Tag title={t('Your rating: {n} out of 100', { n: g.play.rating })}>
+          <span className="inline-flex items-center gap-1">
+            <Controller style={styleFor(user, g.console?.slug ?? consoleSlug)} size={11} />
+            {g.play.rating}
+          </span>
+        </Tag>
+      )}
     </>
   );
 }
 
 // A small cover beside a game's name, or an empty space of the same size
 // so names line up when some games have no cover.
-function ListCover({ src }) {
+export function ListCover({ src }) {
   const [failed, setFailed] = useState(false);
   const box = 'h-12 w-[34px] shrink-0 rounded-xs border border-line bg-raised';
   if (!src || failed) return <span aria-hidden="true" className={box} />;
@@ -296,7 +309,7 @@ export default function GameList({ slug, counts }) {
                   </span>
                 </span>
                 <span className="flex shrink-0 flex-wrap justify-end gap-1">
-                  <OwnTags g={g} />
+                  <OwnTags g={g} console={slug} />
                   {g.unlicensed && <Tag>{t('Unl')}</Tag>}
                   {g.regions.map((r) => (
                     <Tag key={r} title={AREAS[r]}>

@@ -93,3 +93,23 @@ def test_only_admins_get_the_report(app, admin_client):
     make_user(admin_client, "kid", must_change_password=False)
     kid = sign_in(app, "kid", "first password 1")
     assert kid.get("/api/system/diagnostics").status_code == 403
+
+
+def test_a_very_long_line_is_cut_before_it_is_scrubbed(monkeypatch):
+    import time
+
+    for line in ("a." * 4000, "a." * 15_000, "word " * 10_000, "x" * 30_000):
+        started = time.perf_counter()
+        out = diagnostics.scrub(line, ["someone"])
+        assert time.perf_counter() - started < 0.5, len(line)
+        assert len(out) <= diagnostics.LINE_MAX
+    # The word the cut goes through is dropped, not left in half.
+    monkeypatch.setattr(diagnostics, "LINE_MAX", 10_000)
+    words = diagnostics.SCRUB_MAX // 2 - 1
+    cut = diagnostics.scrub("a " * words + "abcdefghij" * 10, [])
+    assert "abc" not in cut and cut.endswith("a …")
+    # A private name of several words is taken out before the cut, so the
+    # cut can't leave half of it.
+    long_link = "https://example.test/" + "x" * 1975
+    out = diagnostics.scrub(f"{long_link} user Jane Doe", ["Jane Doe"])
+    assert "Jane" not in out and "Doe" not in out

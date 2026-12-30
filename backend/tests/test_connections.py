@@ -79,9 +79,11 @@ def test_paste_the_arcadarr_key(admin_client, apps, caplog):
     assert arc.calls["/api/platforms"] >= 2
     assert arc.keys == {"wrong-key-123", ARC_KEY}
 
-    # A new address alone keeps the saved key, and is checked too.
+    # A new address is checked too, with the key typed again.
     arc.down = True
-    r = admin_client.put("/api/connections/arcadarr", json={"url": "http://arcadarr.test:6503"})
+    r = admin_client.put(
+        "/api/connections/arcadarr", json={"url": "http://arcadarr.test:6503", "api_key": ARC_KEY}
+    )
     assert r.status_code == 400
     # One sentence, then "Nothing was saved." (not "…4 tries Nothing was saved.").
     assert r.json()["detail"].endswith("(tried 4 times). Nothing was saved.")
@@ -161,3 +163,44 @@ def test_the_wikimedia_contact(admin_client, apps, monkeypatch):
         "value": "env-owner@example.invalid",
         "from": "env",
     }
+
+
+@pytest.mark.parametrize("service", ["arcadarr", "requestarr"])
+def test_a_saved_key_never_follows_a_new_address(admin_client, apps, monkeypatch, service):
+    """An admin who changes only the address must paste the key again: the
+    new address is never called, and never with the saved key."""
+    url, key = (ARC_URL, ARC_KEY) if service == "arcadarr" else (REQ_URL, REQ_KEY)
+    assert (
+        admin_client.put(f"/api/connections/{service}", json={"url": url, "api_key": key}).status_code == 200
+    )
+
+    seen = []
+    inner = net.TRANSPORT
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), dict(request.headers)))
+        if request.url.host.endswith(".test"):
+            return inner.handle_request(request)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(net, "TRANSPORT", httpx.MockTransport(record))
+    new_places = [
+        "http://somewhere-else.example:6502",
+        url.replace("http://", "https://"),
+        url.rsplit(":", 1)[0] + ":7777",
+        url + "/other",
+        url.replace("http://", "http://someone@"),
+    ]
+    for place in new_places:
+        for body in ({"url": place}, {"url": place, "api_key": ""}, {"url": place, "api_key": "   "}):
+            r = admin_client.put(f"/api/connections/{service}", json=body)
+            assert r.status_code == 422, (place, r.text)
+            assert "paste" in r.json()["detail"] and "Nothing was saved." in r.json()["detail"]
+    assert seen == []
+    assert connections.get(service).url == url.rstrip("/")
+
+    # The same address (a slash at the end doesn't make it another) keeps the key.
+    same = url.rstrip("/") + "/"
+    r = admin_client.put(f"/api/connections/{service}", json={"url": same})
+    assert r.status_code == 200, r.text
+    assert all(".test" in u for u, _ in seen)

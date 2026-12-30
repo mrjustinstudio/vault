@@ -120,6 +120,23 @@ def test_restoring_puts_everything_back_after_a_backup_of_now(admin_client):
     assert sorted(kinds) == ["before-restore", "manual"]
 
 
+def test_restoring_doesnt_bring_back_a_sign_in_ended_since(app, admin_client):
+    from .conftest import sign_in
+
+    make_user(admin_client, "kid", must_change_password=False)
+    lost = sign_in(app, "kid", "first password 1")
+    kept = sign_in(app, "kid", "first password 1")
+    b = admin_client.post("/api/backups").json()
+    # The lost phone is signed out after the backup was made.
+    mine = [x for x in kept.get("/api/auth/sign-ins").json()["sign_ins"] if not x["current"]][0]
+    assert kept.delete(f"/api/auth/sign-ins/{mine['id']}").status_code == 204
+    assert lost.get("/api/me/games").status_code == 401
+    assert admin_client.post(f"/api/backups/{b['name']}/restore", json={"confirm": True}).status_code == 200
+    assert lost.get("/api/me/games").status_code == 401
+    assert kept.get("/api/me/games").status_code == 200
+    assert admin_client.get("/api/settings").status_code == 200
+
+
 def test_restoring_waits_for_a_reading_to_finish(admin_client, monkeypatch):
     b = admin_client.post("/api/backups").json()
 

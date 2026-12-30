@@ -30,6 +30,7 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
 from .. import connections, urlbase
+from ..catalog import launch_days
 from ..catalog.consoles import BY_SLUG
 from ..catalog.igdb_platforms import PLATFORMS
 from ..db import SessionLocal
@@ -112,7 +113,7 @@ _ARTICLES = {
 }  # fmt: skip
 _LEADING_ARTICLES = {a.lower().rstrip("'") for a in _ARTICLES}
 # Raise when matching changes: the next hourly check then reads IGDB again.
-MATCH_VERSION = 4
+MATCH_VERSION = 5
 # Raise when a reading keeps something new about each game, for the same.
 # 2: related games.
 DETAIL_VERSION = 2
@@ -410,11 +411,20 @@ def _dates(row: dict) -> list[tuple[object, int]]:
     ]
 
 
-def _launch(rows: list[dict], platform_ids: set[int] | None) -> int | None:
-    """About when this console came out: its earliest releases in IGDB,
-    skipping the first 1% in case of a mistyped year."""
+def _launch(rows: list[dict], platform_ids: set[int] | None, known_day: str | None = None) -> int | None:
+    """When this console came out: its first launch day where that is known
+    to the day or the month (``known_day``, YYYY-MM-DD, the 1st for a
+    month: launch_days.first_day), or else about then from its
+    earliest releases in IGDB, skipping the first 1% in case of a mistyped
+    year."""
     if not platform_ids:
         return None
+    if known_day and len(known_day) == 10:
+        try:
+            day = datetime.strptime(known_day, "%Y-%m-%d").replace(tzinfo=UTC)
+            return int(day.timestamp())
+        except ValueError:
+            pass
     here = sorted(d for row in rows for p, d in _dates(row) if p in platform_ids)
     return here[len(here) // 100] if here else None
 
@@ -485,7 +495,7 @@ def _near_ids(
 
 
 def match(
-    games: list[Game], rows: list[dict], platform_ids: list[int] | None = None
+    games: list[Game], rows: list[dict], platform_ids: list[int] | None = None, launch_day: str | None = None
 ) -> dict[int, tuple[dict, str]]:
     """Games here -> (IGDB row, "name", "other" or "near"). Names are tried as
     they are first; the loose form only for games with no match at all.
@@ -494,7 +504,8 @@ def match(
     with something more in front ("James Bond 007: Agent Under Fire" for "007
     - Agent Under Fire"), or one of the two without its subtitle ("Baseball
     Stars" for "Baseball Stars - Pocket Sports Series"; not a much older game
-    sold again on this console, ``platform_ids``). It counts
+    sold again on this console, ``platform_ids``, which came out on
+    ``launch_day`` where that is known). It counts
     only when it leads to exactly one IGDB game, and no other game on this
     console has that IGDB game."""
     exact, loose = _index(rows)
@@ -517,7 +528,7 @@ def match(
     taken = {row.get("id") for row, _ in out.values()}
     near: dict[int, int] = {}
     here = set(platform_ids) if platform_ids else None
-    launch = _launch(rows, here)
+    launch = _launch(rows, here, launch_day)
     for g in unmatched:
         ids = _near_ids(g, exact, ends, heads, tails, here, launch)
         if len(ids) == 1:
@@ -697,7 +708,7 @@ def run(run_id: int | None = None, *, session_factory: Callable[[], Session] = S
                         problems.append(f"Couldn't read {c.name}: {e}. Its earlier details are kept.")
                         continue
                     games = list(db.scalars(select(Game).where(Game.console_id == c.id)))
-                    found = match(games, rows, ids)
+                    found = match(games, rows, ids, launch_days.first_day(c))
                     save_console(db, c, found, ids)
                     db.commit()
                     listed = [g for g in games if g.listed]

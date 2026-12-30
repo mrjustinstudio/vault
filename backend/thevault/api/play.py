@@ -11,7 +11,8 @@ Anyone signed in. The person's own marks and play status are read, and with
 turned on "Others here can pick games with you" on My account. That is asked
 again on every request, so turning it off counts at once, for a pick someone
 already has open too. Anyone else, admins included, is answered as if no such
-person existed.
+person existed. With models.PICKER_NEEDS_OWN_SWITCH, the person picking must
+have it on too (403 otherwise).
 """
 
 from __future__ import annotations
@@ -23,9 +24,10 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import models
 from ..auth import current_user
 from ..db import get_session
-from ..models import User
+from ..models import MARK_OWN, Mark, User
 from ..services import picking
 from ..words import tr
 from .bounds import DB_MAX, Offset
@@ -59,15 +61,17 @@ def _together(
     """The people picking with this person. Anyone who hasn't turned picking
     together on (or is switched off, or gone) gets the same answer as an id
     nobody has, so the answer never tells who exists or who said no."""
-    out = []
-    for person_id in dict.fromkeys(with_):
-        if person_id == user.id:
-            continue
+    others = [p for p in dict.fromkeys(with_) if p != user.id]
+    if others and models.PICKER_NEEDS_OWN_SWITCH and not user.picks_together:
+        raise HTTPException(
+            status_code=403,
+            detail=tr("Turn on picking games together on My account first, to pick with others."),
+        )
+    for person_id in others:
         person = db.get(User, person_id)
         if person is None or not person.is_active or not person.picks_together:
             raise HTTPException(status_code=404, detail=tr("No such person to pick with."))
-        out.append(person_id)
-    return out
+    return others
 
 
 def _ask(
@@ -92,9 +96,20 @@ def _ask(
     )
 
 
-def _games(db: Session, user: User, rows) -> list[dict]:
+def _games(db: Session, user: User, rows, others: list[int]) -> list[dict]:
+    """The games as the page shows them. `owned` and the other marks are this
+    person's own; `theirs` says one of the others picking with them owns it."""
     ids = [g.id for g, _, _, _ in rows]
     marks = ownership(db, user, ids)
+    theirs = set()
+    if others and ids:
+        theirs = set(
+            db.scalars(
+                select(Mark.game_id).where(
+                    Mark.user_id.in_(others), Mark.game_id.in_(ids), Mark.status == MARK_OWN
+                )
+            )
+        )
     pictures = pictures_for(db, ids)
     tags = picking.tags_of(db, ids)
     out = []
@@ -115,6 +130,7 @@ def _games(db: Session, user: User, rows) -> list[dict]:
                 "themes": tags[g.id]["theme"],
                 **pictures[g.id],
                 **marks[g.id],
+                "theirs": g.id in theirs,
             }
         )
     return out
@@ -137,7 +153,7 @@ def matches(
         "offset": offset,
         "limit": limit,
         "unknown": unknown,
-        "games": _games(db, user, rows),
+        "games": _games(db, user, rows, ask.others),
     }
 
 
@@ -161,7 +177,7 @@ def pick(
         "total": picking.count_of(db, where),
         "unknown": unknown,
         "again": again,
-        "game": _games(db, user, [row])[0] if row else None,
+        "game": _games(db, user, [row], ask.others)[0] if row else None,
     }
 
 
@@ -189,4 +205,8 @@ def people(user: User = Depends(current_user), db: Session = Depends(get_session
         ({"id": u.id, "name": u.display_name or u.username} for u in others if u.picks_together),
         key=lambda p: p["name"].casefold(),
     )
-    return {"pick_together": user.picks_together, "people": shown}
+    return {
+        "pick_together": user.picks_together,
+        "own_switch_needed": models.PICKER_NEEDS_OWN_SWITCH,
+        "people": shown,
+    }

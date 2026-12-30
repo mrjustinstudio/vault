@@ -25,6 +25,7 @@ import {
   Languages,
   LayoutGrid,
   List,
+  ListOrdered,
   Lock,
   LogOut,
   Menu,
@@ -33,8 +34,10 @@ import {
   RotateCw,
   ScrollText,
   Search,
+  SearchCheck,
   Server,
   Settings,
+  Sparkles,
   Sun,
   Users,
   WifiOff,
@@ -145,4 +148,13 @@ export function CheckIcon() {
 }
 export function PlayIcon() {
   return <Dices {...SHARED} />;
+}
+export function OwnIcon() {
+  return <SearchCheck {...SHARED} />;
+}
+export function ForYouIcon() {
+  return <Sparkles {...SHARED} />;
+}
+export function ListsIcon() {
+  return <ListOrdered {...SHARED} />;
 }

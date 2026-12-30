@@ -19,6 +19,11 @@ function mockFetch(routes) {
   return fn;
 }
 
+const bodyOf = (fetchMock, method, url) => {
+  const call = fetchMock.mock.calls.find(([u, i]) => u === url && i && i.method === method);
+  return call ? JSON.parse(call[1].body) : undefined;
+};
+
 const renderAt = (path) =>
   render(
     <MemoryRouter initialEntries={[path]}>
@@ -232,6 +237,31 @@ describe('Console page', () => {
     expect(screen.getByRole('link', { name: 'Came after: Super Nintendo Entertainment System' })).toHaveAttribute('href', '/consoles/snes');
     expect(screen.queryByText(/Came before/)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Game Boy' })).toHaveAttribute('href', '/consoles/gb');
+  });
+
+  it('says where a console was never sold, and offers launch games only with a day', async () => {
+    const ws = {
+      ...nes, slug: 'ws', name: 'WonderSwan', releases: [{ region: 'jp', name: 'Japan', date: '1999-03-04' }],
+      not_sold: [{ region: 'na', name: 'North America' }, { region: 'eu', name: 'Europe' }],
+      launch_day: false, games: { all: 5, na: 0, eu: 0, jp: 5, unlicensed: 0 },
+    };
+    mockFetch({ ...signedIn, 'GET /api/consoles/ws': ws, 'GET /api/consoles/ws/games?region=all': { console: ws, total: 0, offset: 0, limit: 100, letters: {}, counts: ws.games, games: [] } });
+    renderAt('/consoles/ws');
+    expect(await screen.findByText('Launched in Europe')).toBeInTheDocument();
+    expect(screen.getAllByText('Never sold there')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: 'Best games' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Launch games' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the first launch year when the only regional fact is never sold', async () => {
+    const a5200 = {
+      ...nes, slug: 'a5200', name: 'Atari 5200', released: '1982', releases: [],
+      not_sold: [{ region: 'eu', name: 'Europe' }], launch_day: false,
+    };
+    mockFetch({ ...signedIn, 'GET /api/consoles/a5200': a5200 });
+    renderAt('/consoles/a5200');
+    expect(await screen.findByText('First launched')).toBeInTheDocument();
+    expect(screen.getByText('Never sold there')).toBeInTheDocument();
   });
 
   it('links a photo credit to its license', async () => {
@@ -887,7 +917,7 @@ describe('Owned and wanted', () => {
     const user = userEvent.setup();
     const box = await screen.findByRole('checkbox', { name: 'Others here can pick games with you' });
     expect(box).not.toBeChecked();
-    expect(screen.getByText(/they could then work out which games you own or have finished/)).toBeInTheDocument();
+    expect(screen.getByText(/“What should we play\?” and For you, they could then work out which games you own or have finished/)).toBeInTheDocument();
     await user.click(box);
     await waitFor(() => expect(box).toBeChecked());
     expect(JSON.parse(fetchMock.mock.calls.find(([u]) => u === '/api/me/pick-together')[1].body)).toEqual({ on: true });
@@ -963,5 +993,274 @@ describe('Asking Requestarr', () => {
     const row = await screen.findByRole('link', { name: /The Legend of Zelda/ });
     expect(within(row).getByText('Approved')).toHaveAttribute('title', 'Requestarr approved it. Arcadarr will look for it.');
     expect(within(row).getByText('Wanted')).toBeInTheDocument();
+  });
+});
+
+describe('Ratings', () => {
+  const nes = { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' };
+  const none = { mark: null, form: null, server: null, owned: false, wanted: false, request: null };
+  const megaPage = {
+    slug: 'mega-man', title: 'Mega Man', variant: null, console: nes,
+    other_names: [], regions: ['na'], unlicensed: false, listed: true, source: 'No-Intro', versions: [],
+    ...none, play: null, house: { rating: 82, people: 2 }, server_games_mine: false,
+  };
+
+  it('rates a game on its page, beside Our house, and keeps a rated game Played', async () => {
+    let play = null;
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/consoles/nes/games/mega-man': megaPage,
+      'PUT /api/consoles/nes/games/mega-man/rating': (init) => {
+        const { rating } = JSON.parse(init.body);
+        play = rating == null ? (play && { ...play, rating: null }) : { status: play?.status || 'played', started_on: null, finished_on: null, rating };
+        return reply(200, { ...none, play });
+      },
+      'PUT /api/consoles/nes/games/mega-man/play': (init) => {
+        const body = JSON.parse(init.body);
+        play = body.status ? { ...body, rating: play?.rating ?? null } : play?.rating != null ? { status: 'played', started_on: null, finished_on: null, rating: play.rating } : null;
+        return reply(200, { ...none, play });
+      },
+    });
+    renderAt('/consoles/nes/games/mega-man');
+    const rating = await screen.findByRole('group', { name: 'Your rating' });
+    expect(within(rating).getByText('Not rated')).toBeInTheDocument();
+    expect(screen.getByText('Our house:')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '82 out of 100' })).toBeInTheDocument();
+    expect(screen.getByText('from 2 people')).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(within(rating).getByRole('button', { name: 'Rate 80 out of 100' }));
+    expect(await within(rating).findByText('80 out of 100')).toBeInTheDocument();
+    expect(bodyOf(fetchMock, 'PUT', '/api/consoles/nes/games/mega-man/rating')).toEqual({ rating: 80 });
+    // Rating it marked it Played.
+    const status = screen.getByRole('group', { name: 'Play status' });
+    expect(within(status).getByRole('button', { name: 'Played' })).toHaveAttribute('aria-pressed', 'true');
+    // Taking Played away keeps it, and says why.
+    await user.click(within(status).getByRole('button', { name: 'Played' }));
+    expect(await screen.findByText('A rated game counts as played. Clear the rating to take it off.')).toBeInTheDocument();
+    expect(within(status).getByRole('button', { name: 'Played' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(within(rating).getByRole('button', { name: 'Clear rating' }));
+    expect(await within(rating).findByText('Not rated')).toBeInTheDocument();
+  });
+
+  it('lists rated games best first with their controllers, and points to quick rating', async () => {
+    const rated = {
+      list: 'rated', console: null, total: 1, offset: 0, limit: 100, server_games_mine: false,
+      mark_counts: { own: 0, want: 0 }, play_counts: { played: 1 }, rated_count: 1,
+      consoles: [{ ...nes, count: 1 }],
+      games: [{ slug: 'mega-man', title: 'Mega Man', variant: null, console: nes, regions: ['na'], ...none, play: { status: 'played', started_on: null, finished_on: null, rating: 90 } }],
+    };
+    mockFetch({
+      ...signedIn,
+      'GET /api/me/games?list=own': { ...rated, list: 'own', total: 0, games: [], consoles: [] },
+      'GET /api/me/games?list=rated': rated,
+    });
+    renderAt('/mine');
+    const user = userEvent.setup();
+    const lists = await screen.findByRole('group', { name: 'Which list' });
+    expect(screen.getByRole('link', { name: 'Rate games you know' })).toHaveAttribute('href', '/rate');
+    await waitFor(() => expect(within(lists).getByRole('button', { name: /Rated/ })).toHaveTextContent('1'));
+    await user.click(within(lists).getByRole('button', { name: /Rated/ }));
+    expect(await screen.findByRole('img', { name: '90 out of 100' })).toBeInTheDocument();
+  });
+
+  it('picks how ratings are drawn and whether they are shared', async () => {
+    let me = { ...kid, controller_style: null, share_ratings: false };
+    const fetchMock = mockFetch({
+      'GET /api/auth/status': () => reply(200, { setup_needed: false, user: me }),
+      'PUT /api/me/controller-style': (init) => {
+        me = { ...me, controller_style: JSON.parse(init.body).style };
+        return reply(200, { controller_style: me.controller_style });
+      },
+      'PUT /api/me/share-ratings': (init) => {
+        me = { ...me, share_ratings: JSON.parse(init.body).on };
+        return reply(200, { share_ratings: me.share_ratings });
+      },
+    });
+    renderAt('/account');
+    const user = userEvent.setup();
+    expect(await screen.findByRole('radio', { name: 'Match the console' })).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: 'Three-handled pad' }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Three-handled pad' })).toBeChecked());
+    expect(bodyOf(fetchMock, 'PUT', '/api/me/controller-style')).toEqual({ style: 'three' });
+    await user.click(screen.getByRole('checkbox', { name: 'Share my ratings with everyone here' }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Share my ratings with everyone here' })).toBeChecked());
+    expect(bodyOf(fetchMock, 'PUT', '/api/me/share-ratings')).toEqual({ on: true });
+  });
+
+  it('rates well-known games quickly and skips the unplayed ones', async () => {
+    const game = (slug, title) => ({ slug, title, variant: null, console: nes, cover: null, play: null });
+    let skipped = 0;
+    let games = [game('tetris', 'Tetris'), game('zelda', 'The Legend of Zelda')];
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/consoles': { consoles: [{ slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' }] },
+      'GET /api/rate/known': () => reply(200, { consoles: [nes], skipped, games }),
+      'PUT /api/consoles/nes/games/tetris/rating': () => reply(200, { ...none, play: { status: 'played', started_on: null, finished_on: null, rating: 100 } }),
+      'PUT /api/consoles/nes/games/zelda/hide': () => {
+        skipped = 1;
+        return reply(204, null);
+      },
+      'DELETE /api/rate/skipped': () => {
+        skipped = 0;
+        return reply(200, { brought_back: 1 });
+      },
+    });
+    renderAt('/rate');
+    expect(await screen.findByRole('heading', { name: 'Rate games you know' })).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'Games to rate' });
+    expect(screen.getByText('Games from NES.')).toBeInTheDocument();
+    const user = userEvent.setup();
+    const tetris = within(list).getByRole('group', { name: 'Your rating for Tetris' });
+    await user.click(within(tetris).getByRole('button', { name: 'Rate 100 out of 100' }));
+    expect(await within(tetris).findByText('100 out of 100')).toBeInTheDocument();
+    expect(await screen.findByText(/You rated 1 game here/)).toBeInTheDocument();
+
+    games = [game('tetris', 'Tetris'), game('zelda', 'The Legend of Zelda')];
+    const zeldaCard = within(list).getByRole('link', { name: 'The Legend of Zelda' }).closest('li');
+    await user.click(within(zeldaCard).getByRole('button', { name: "I haven't played it" }));
+    await waitFor(() => expect(within(list).queryByRole('link', { name: 'The Legend of Zelda' })).not.toBeInTheDocument());
+    expect(bodyOf(fetchMock, 'PUT', '/api/consoles/nes/games/zelda/hide')).toEqual({ kind: 'skip' });
+
+    // Picking consoles keeps them in the address.
+    await user.click(screen.getByRole('button', { name: 'Pick consoles' }));
+    expect(within(screen.getByRole('group', { name: 'Consoles' })).getByRole('button', { name: 'NES' })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('For you', () => {
+  const nes = { slug: 'nes', name: 'Nintendo Entertainment System', short_name: 'NES' };
+  const none = { mark: null, form: null, server: null, owned: false, wanted: false, request: null, play: null };
+  const zelda = {
+    slug: 'zelda-2', title: 'Zelda II', variant: null, console: nes, cover: null, ...none, server: 'owned',
+    reason: { kind: 'rated', rating: 95, why: 'series', name: 'The Legend of Zelda', game: { slug: 'zelda', title: 'The Legend of Zelda', variant: null, console: nes } },
+  };
+  const metroid = {
+    slug: 'metroid', title: 'Metroid', variant: null, console: nes, cover: null, ...none,
+    reason: { kind: 'rated', rating: 90, why: 'similar', name: null, game: { slug: 'zelda', title: 'The Legend of Zelda', variant: null, console: nes } },
+  };
+  const answer = (games, more = {}) => ({ kind: 'for_you', enough: true, rated: 12, needed: 5, total: games.length, offset: 0, limit: 24, with: [], set_aside: 0, games, ...more });
+  const people = { pick_together: true, own_switch_needed: false, people: [] };
+
+  it('suggests games with why, and Not for me takes one away', async () => {
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/play/people': people,
+      'GET /api/suggestions?kind=for_you&limit=24&offset=0': answer([zelda]),
+      'GET /api/suggestions?kind=worth&limit=24&offset=0': answer([metroid], { kind: 'worth' }),
+      'PUT /api/consoles/nes/games/zelda-2/hide': () => reply(204, null),
+      'PUT /api/consoles/nes/games/metroid/mark': () => reply(200, { ...none, mark: 'want', wanted: true }),
+    });
+    renderAt('/for-you');
+    expect(await screen.findByRole('heading', { name: 'For you' })).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'Suggestions' });
+    expect(within(list).getByText('Because you gave The Legend of Zelda 95 · the same series: The Legend of Zelda')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(within(list).getByRole('button', { name: 'Not for me' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Zelda II' })).not.toBeInTheDocument());
+    expect(bodyOf(fetchMock, 'PUT', '/api/consoles/nes/games/zelda-2/hide')).toEqual({ kind: 'not_for_me' });
+    expect(screen.getByRole('button', { name: 'Bring back games I said weren’t for me (1)' })).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole('group', { name: 'Which suggestions' })).getByRole('button', { name: 'Worth looking for' }));
+    expect(await screen.findByText('Because you gave The Legend of Zelda 90 · IGDB calls them similar')).toBeInTheDocument();
+    const want = screen.getByRole('button', { name: 'I want this' });
+    await user.click(want);
+    await waitFor(() => expect(want).toHaveAttribute('aria-pressed', 'true'));
+    expect(bodyOf(fetchMock, 'PUT', '/api/consoles/nes/games/metroid/mark')).toEqual({ mark: 'want' });
+    const nav = screen.getAllByRole('navigation')[0];
+    expect(within(nav).getByRole('link', { name: 'For you' })).toHaveAttribute('href', '/for-you');
+  });
+
+  it('says when there are too few ratings, and points to quick rating', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/play/people': people,
+      'GET /api/suggestions?kind=for_you&limit=24&offset=0': answer([{ ...zelda, reason: { kind: 'liked', score: 88 } }], { enough: false, rated: 2 }),
+    });
+    renderAt('/for-you');
+    expect(await screen.findByText(/Rate at least 5 games and these become yours\. You’ve rated 2\./)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Rate games you know' })).toHaveAttribute('href', '/rate');
+    expect(screen.getByText('Players rate it 88 on IGDB.')).toBeInTheDocument();
+    expect(screen.getByText(/Until then, these are the games players rate best\./)).toBeInTheDocument();
+  });
+
+  it('with too few ratings and nothing to show, promises no list', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/play/people': people,
+      'GET /api/suggestions?kind=for_you&limit=24&offset=0': answer([], { enough: false, rated: 2 }),
+    });
+    renderAt('/for-you');
+    expect(await screen.findByText(/Rate at least 5 games and these become yours\./)).toBeInTheDocument();
+    expect(screen.getByText('Nothing to suggest here yet.')).toBeInTheDocument();
+    expect(screen.queryByText(/Until then/)).toBeNull();
+  });
+});
+
+describe('Lists', () => {
+  const snes = { slug: 'snes', name: 'Super Nintendo', short_name: 'SNES' };
+  const none = { mark: null, form: null, server: null, owned: false, wanted: false, request: null, play: null };
+  const game = (slug, title, more = {}) => ({
+    slug, title, variant: null, console: snes, cover: null, year: 1990, score: null, genres: [], themes: [], ...none, ...more,
+  });
+  const choices = {
+    kinds: ['best', 'launch', 'japan', 'four'],
+    min_ratings: [0, 10, 25, 50, 100],
+    consoles: [{ ...snes, launch: { na: '1991-08', eu: '1992-04-11', jp: '1990-11-21' } }],
+  };
+  const page = (kind, games) => ({ kind, console: null, total: games.length, offset: 0, limit: 50, games });
+
+  it('shows the best games and changes the ratings minimum', async () => {
+    const fetchMock = mockFetch({
+      ...signedIn,
+      'GET /api/lists': choices,
+      'GET /api/lists/best?limit=50&offset=0&have=all&min_ratings=10': page('best', [game('chrono', 'Chrono Trigger', { score: 93 })]),
+      'GET /api/lists/best?limit=50&offset=0&have=all&min_ratings=50': page('best', []),
+    });
+    renderAt('/lists');
+    expect(await screen.findByRole('heading', { name: 'Lists' })).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'Lists' });
+    expect(within(list).getByRole('link', { name: 'Chrono Trigger' })).toHaveAttribute('href', '/consoles/snes/games/chrono');
+    expect(within(list).getByText('Score 93')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.selectOptions(screen.getByLabelText('Rated by at least'), '50 people');
+    expect(await screen.findByText('No games on this list.')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('min_ratings=50'))).toBe(true);
+    const nav = screen.getAllByRole('navigation')[0];
+    expect(within(nav).getByRole('link', { name: 'Lists' })).toHaveAttribute('href', '/lists');
+  });
+
+  it('shows launch games with their days, for a console from its page link', async () => {
+    mockFetch({
+      ...signedIn,
+      'GET /api/lists': choices,
+      'GET /api/lists/launch?limit=50&offset=0&have=all&console=snes': page('launch', [
+        game('mario', 'Super Mario World', { launch: [{ region: 'jp', day: '1990-11-21' }] }),
+      ]),
+    });
+    renderAt('/lists?l=launch&c=snes');
+    expect(await screen.findByRole('link', { name: 'Super Mario World' })).toBeInTheDocument();
+    expect(screen.getByText(/^Japan: Nov 21, 1990$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Super Nintendo came out: /)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Launch games' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows a game on several consoles once, with the others beside it', async () => {
+    const consoles = [
+      { slug: 'snes', name: 'Super Nintendo', short_name: 'SNES', game: 'quest' },
+      { slug: 'gba', name: 'Game Boy Advance', short_name: 'GBA', game: 'quest-advance' },
+    ];
+    mockFetch({
+      ...signedIn,
+      'GET /api/lists': choices,
+      'GET /api/lists/best?limit=50&offset=0&have=all&min_ratings=10': page('best', [
+        game('quest', 'Quest', { score: 90, consoles }),
+        game('alone', 'Alone', { score: 80, consoles: [consoles[0]] }),
+      ]),
+    });
+    renderAt('/lists');
+    const list = await screen.findByRole('list', { name: 'Lists' });
+    expect(within(list).getByRole('link', { name: 'GBA' })).toHaveAttribute('href', '/consoles/gba/games/quest-advance');
+    expect(within(list).getAllByText(/Also on/)).toHaveLength(1);
   });
 });

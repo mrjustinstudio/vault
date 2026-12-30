@@ -151,6 +151,10 @@ function ServiceCard({ service, conn, onSaved }) {
     }
   };
 
+  // A saved key goes only to the address it was saved with (the server
+  // checks too): a new address needs the key pasted again.
+  const bare = (text) => (text || '').trim().replace(/\/+$/, '');
+  const moved = !service.idField && conn.key_set && Boolean(saved) && bare(url) !== bare(saved);
   const titleId = `conn-${service.id}`;
   const removable = savedFrom === 'page' || conn.key_from === 'page';
   return (
@@ -193,12 +197,15 @@ function ServiceCard({ service, conn, onSaved }) {
           <label className="block text-sm">
             {t(service.keyLabel)}
             <input className="field mt-1" type="password" autoComplete="off" spellCheck={false}
-              placeholder={conn.key_set ? t('Saved. Paste a new one to change it') : service.paste ? t(service.paste) : t('Paste the key')}
+              placeholder={moved ? t('Paste the key again') : conn.key_set ? t('Saved. Paste a new one to change it') : service.paste ? t(service.paste) : t('Paste the key')}
               value={key} onChange={(e) => setKey(e.target.value)} />
           </label>
+          {moved && !key.trim() && (
+            <p className="text-xs text-muted">{t('The address changed, so paste the key again. A saved key is only sent to the address it was saved with.')}</p>
+          )}
           <Result result={result} />
           <div className="flex flex-wrap gap-2">
-            <button className="btn" disabled={busy || !(url || saved) || !(key || conn.key_set)}>
+            <button className="btn" disabled={busy || !(url || saved) || !(key.trim() || (conn.key_set && !moved))}>
               {busy ? t('Saving…') : t('Save')}
             </button>
             {isSaved && (

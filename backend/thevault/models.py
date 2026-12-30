@@ -34,6 +34,10 @@ def utcnow() -> datetime:
 # this in their run-through; changing it here changes everyone who never chose
 # (a stored None), and leaves alone everyone who did.
 PICK_TOGETHER_DEFAULT = False
+# Whether the person picking must have their own switch on before picking
+# with others. Off: only the people whose games are used must have agreed.
+# Also on the owner's run-through list; api/play.py reads it on every request.
+PICKER_NEEDS_OWN_SWITCH = False
 
 
 def new_epoch() -> int:
@@ -81,6 +85,11 @@ class User(Base):
     # Others here can pick games with this person (see PICK_TOGETHER_DEFAULT).
     # None: never chosen.
     pick_together: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # The controller drawn for this person's ratings: one of CONTROLLER_STYLES,
+    # or None to match each game's console.
+    controller_style: Mapped[str | None] = mapped_column(String(10), default=None)
+    # Let everyone here see this person's ratings in "Our house". None: never chosen (no).
+    share_ratings: Mapped[bool | None] = mapped_column(Boolean, default=None)
 
     @property
     def is_admin(self) -> bool:
@@ -93,6 +102,10 @@ class User(Base):
     @property
     def picks_together(self) -> bool:
         return PICK_TOGETHER_DEFAULT if self.pick_together is None else self.pick_together
+
+    @property
+    def shares_ratings(self) -> bool:
+        return bool(self.share_ratings)
 
 
 class Picture(Base):
@@ -299,11 +312,32 @@ class Mark(Base):
     # For "own": "shelf" (the cartridge or disc) or "file", or empty when not said.
     form: Mapped[str | None] = mapped_column(String(8), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # When the person last changed the mark or its form (on a phone that can
+    # be before it reached the server), and when the server last wrote it.
+    # A phone's sync keeps the newer change; "what changed since" asks the
+    # second (services/marking.py).
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow)
+    saved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow)
     # For "want": the request made in Requestarr, as it last stood, or why
     # none could be made.
     request_id: Mapped[int | None] = mapped_column(Integer, default=None)
     request_status: Mapped[str | None] = mapped_column(String(16), default=None)
     request_note: Mapped[str | None] = mapped_column(String(500), default=None)
+
+
+class MarkRemoval(Base):
+    """A mark the person took off, so a phone asking what changed since its
+    last visit takes it off too. Gone again when the game gets a new mark."""
+
+    __tablename__ = "mark_removals"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    game_id: Mapped[int] = mapped_column(
+        ForeignKey("games.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    # When the person took it off, and when the server wrote that.
+    removed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 SERVER_OWNED = "owned"
@@ -379,6 +413,24 @@ class ApiKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
+class SignIn(Base):
+    """One place a profile is signed in: a browser, or later the phone app.
+    The sign-in cookie carries a random id whose SHA-256 is kept here.
+    Signing out deletes the row, so a copied cookie stops working at once.
+    The label is only the browser and system ("Firefox · Windows"); no
+    address is kept."""
+
+    __tablename__ = "sign_ins"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    sid_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(8), default="web")
+    label: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class IgdbRelated(Base):
     """How an IGDB game we keep points at another IGDB game: similar, its
     DLC, a remake or port, a bundle it is in, the game it is an edition or
@@ -391,7 +443,22 @@ class IgdbRelated(Base):
     other_id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
 
 
-PLAY_STATUSES = ("playing", "finished", "backlog", "dropped")
+# "played": played some, without saying more (and what a rating alone gives).
+PLAY_STATUSES = ("playing", "finished", "backlog", "dropped", "played")
+# The controllers a rating can be drawn with (frontend/src/controllerShapes.js).
+CONTROLLER_STYLES = (
+    "stick",
+    "keypad",
+    "flat",
+    "rounded",
+    "three",
+    "twin",
+    "offset",
+    "remote",
+    "handheld",
+    "keyboard",
+)
+RATING_MAX = 100
 
 
 class Play(Base):
@@ -408,7 +475,28 @@ class Play(Base):
     status: Mapped[str] = mapped_column(String(10))
     started_on: Mapped[date | None] = mapped_column(Date, default=None)
     finished_on: Mapped[date | None] = mapped_column(Date, default=None)
+    # The person's own rating, 0 to 100; None is no rating, never a zero.
+    rating: Mapped[int | None] = mapped_column(Integer, default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+HIDE_SKIP = "skip"  # "I haven't played it", on Rate games you know
+HIDE_NOT_FOR_ME = "not_for_me"  # "Not for me", on the suggestions
+HIDE_KINDS = (HIDE_SKIP, HIDE_NOT_FOR_ME)
+
+
+class GameHide(Base):
+    """A game one person set aside: skipped on Rate games you know, or Not
+    for me on the suggestions. Private to each profile."""
+
+    __tablename__ = "game_hides"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    game_id: Mapped[int] = mapped_column(
+        ForeignKey("games.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(10), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class GameFacts(Base):
@@ -443,11 +531,12 @@ class GameFacts(Base):
     coop_players: Mapped[int | None] = mapped_column(Integer, default=None)
 
 
-TAG_KINDS = ("genre", "theme", "mode")
+# Developers and series (IGDB franchises and collections) feed the suggestions.
+TAG_KINDS = ("genre", "theme", "mode", "dev", "series")
 
 
 class GameTag(Base):
-    """One of a game's IGDB genres, themes or game modes, by IGDB's English
+    """One of a game's IGDB genres, themes, game modes, developers or series, by IGDB's English
     name (pages put it into the reader's language). Filled with GameFacts."""
 
     __tablename__ = "game_tags"

@@ -85,7 +85,8 @@ def test_a_full_load(admin_client, wiki):
     nes = console("nes")
     assert nes.wikidata_id == "Q172742"
     assert nes.maker_name == "Nintendo" and nes.maker_id is not None
-    assert (nes.released, nes.released_na, nes.released_eu) == ("1983-07-15", "1985-10-18", "1986-09")
+    # Wikidata gives Europe to the month; the built-in launch-day table has the day.
+    assert (nes.released, nes.released_na, nes.released_eu) == ("1983-07-15", "1985-10-18", "1986-09-01")
     assert nes.discontinued == "2003-09-25" and nes.units_sold == 61_910_000
     assert nes.followed_by_qid == "Q183259"
     assert nes.intro == "The Nintendo Entertainment System is an 8-bit home console."
@@ -93,7 +94,8 @@ def test_a_full_load(admin_client, wiki):
     # Facts the catalog gives stay when Wikidata has nothing.
     assert console("md").intro == "The Sega Genesis is a 16-bit home console."
     assert console("md").maker_name == "Sega" and console("md").wikidata_id is None
-    assert console("gb").released == "1989"
+    # Wikidata gives only the year; the launch-day table has the Japanese day.
+    assert console("gb").released == "1989-04-21"
     assert console("ps1").maker_name == "Sony Interactive Entertainment"
     assert console("snes").picture_id is None
 

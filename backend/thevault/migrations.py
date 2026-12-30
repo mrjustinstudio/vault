@@ -507,6 +507,87 @@ def _pick_together(con: sqlite3.Connection) -> None:
         con.execute('ALTER TABLE "users" ADD COLUMN "pick_together" BOOLEAN')
 
 
+MARK_TIMES = (
+    """CREATE TABLE IF NOT EXISTS mark_removals (
+	user_id INTEGER NOT NULL,
+	game_id INTEGER NOT NULL,
+	removed_at DATETIME NOT NULL,
+	saved_at DATETIME NOT NULL,
+	PRIMARY KEY (user_id, game_id),
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE,
+	FOREIGN KEY(game_id) REFERENCES games (id) ON DELETE CASCADE
+)""",
+    "CREATE INDEX IF NOT EXISTS ix_mark_removals_game_id ON mark_removals (game_id)",
+)
+
+
+def _mark_times(con: sqlite3.Connection) -> None:
+    # When each mark was last changed and saved, for the phone app's sync;
+    # a mark made before this was last changed when it was made.
+    have = {row[1] for row in con.execute('PRAGMA table_info("marks")')}
+    for column in ("changed_at", "saved_at"):
+        if column not in have:
+            con.execute(f'ALTER TABLE "marks" ADD COLUMN "{column}" DATETIME')
+    con.execute("UPDATE marks SET changed_at = created_at WHERE changed_at IS NULL")
+    con.execute("UPDATE marks SET saved_at = created_at WHERE saved_at IS NULL")
+    for sql in MARK_TIMES:
+        con.execute(sql)
+
+
+GAME_HIDES = (
+    """CREATE TABLE IF NOT EXISTS game_hides (
+	user_id INTEGER NOT NULL,
+	game_id INTEGER NOT NULL,
+	kind VARCHAR(10) NOT NULL,
+	created_at DATETIME NOT NULL,
+	PRIMARY KEY (user_id, game_id, kind),
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE,
+	FOREIGN KEY(game_id) REFERENCES games (id) ON DELETE CASCADE
+)""",
+    "CREATE INDEX IF NOT EXISTS ix_game_hides_game_id ON game_hides (game_id)",
+)
+
+
+def _ratings(con: sqlite3.Connection) -> None:
+    # Each person's own rating on their play row ("played" needs no column:
+    # it is one more status word), the controller their ratings are drawn
+    # with, sharing them with the house, and games set aside.
+    have = {row[1] for row in con.execute('PRAGMA table_info("plays")')}
+    if "rating" not in have:
+        con.execute('ALTER TABLE "plays" ADD COLUMN "rating" INTEGER')
+    have = {row[1] for row in con.execute('PRAGMA table_info("users")')}
+    if "controller_style" not in have:
+        con.execute('ALTER TABLE "users" ADD COLUMN "controller_style" VARCHAR(10)')
+    if "share_ratings" not in have:
+        con.execute('ALTER TABLE "users" ADD COLUMN "share_ratings" BOOLEAN')
+    for sql in GAME_HIDES:
+        con.execute(sql)
+
+
+SIGN_INS = (
+    """CREATE TABLE IF NOT EXISTS sign_ins (
+	id INTEGER NOT NULL,
+	user_id INTEGER NOT NULL,
+	sid_hash VARCHAR(64) NOT NULL,
+	kind VARCHAR(8) NOT NULL,
+	label VARCHAR(64) NOT NULL,
+	created_at DATETIME NOT NULL,
+	last_seen_at DATETIME NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
+)""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_sign_ins_sid_hash ON sign_ins (sid_hash)",
+    "CREATE INDEX IF NOT EXISTS ix_sign_ins_user_id ON sign_ins (user_id)",
+)
+
+
+def _sign_ins(con: sqlite3.Connection) -> None:
+    # Each sign-in kept on the server, so signing out ends it there. Cookies
+    # from before this carry no sign-in id: everyone signs in once more.
+    for sql in SIGN_INS:
+        con.execute(sql)
+
+
 # (number, what it does, the step). Append only.
 MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = (
     (1, "the tables of The Vault 0.9.0", _baseline),
@@ -516,6 +597,9 @@ MIGRATIONS: tuple[tuple[int, str, Callable[[sqlite3.Connection], None]], ...] = 
     (5, "each person's language and the events list", _language_and_events),
     (6, "game filters, and owning a game on the shelf or as a file", _filters_and_forms),
     (7, "picking games together, each person's own switch", _pick_together),
+    (8, "when each mark changed, and marks taken off, for the phone app", _mark_times),
+    (9, "ratings, the Played status, rating controllers and games set aside", _ratings),
+    (10, "each sign-in kept on the server, so signing out ends it", _sign_ins),
 )
 LATEST = MIGRATIONS[-1][0]
 

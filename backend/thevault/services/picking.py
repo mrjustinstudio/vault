@@ -89,6 +89,27 @@ class Ask:
     others: list[int] = field(default_factory=list)
 
 
+# For putting games in order only (Lists' best, For you before five
+# ratings): every score counts as if this many more people had rated it
+# PRIOR, critics or not, so it takes many ratings to come first. With 40, a
+# game 13 players and one critic rated 99 and 60 sits at 78 in the order, an
+# American Chopper (50 players at 98) at 85, and Shadow of the Colossus
+# (1,356 ratings at 89) stays at 88.
+RANK_WEIGHT = 40
+
+
+def rank_column():
+    """score_column's blend, unrounded, with the stronger pull toward PRIOR
+    (RANK_WEIGHT) for every game, counted by all its ratings. The score
+    shown stays score_column's."""
+    f = GameFacts
+    critics, players = func.coalesce(f.critic_count, 0), func.coalesce(f.user_count, 0)
+    total = (
+        func.coalesce(f.critic_score * f.critic_count, 0) + func.coalesce(f.user_score * f.user_count, 0)
+    ) + PRIOR * RANK_WEIGHT
+    return case((critics + players > 0, total * 1.0 / (critics + players + RANK_WEIGHT)), else_=None)
+
+
 def score_column():
     f = GameFacts
     critics, players = func.coalesce(f.critic_count, 0), func.coalesce(f.user_count, 0)

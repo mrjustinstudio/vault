@@ -407,3 +407,70 @@ def test_quality_checks_only_read_and_use_pinned_tools():
     assert "persist-credentials: false" in text and "secrets." not in text
     # The tools for the browser checks come from a lockfile, outside the app.
     assert text.count("npm ci --ignore-scripts") == 2 and "schemathesis==" in text
+
+
+# Routes the walk below leaves out: they end its own sign-in, delete its
+# profile, restart the server, start a reading of outside data or ask GitHub.
+WALK_SKIPS = {
+    ("POST", "/api/auth/logout"),
+    ("POST", "/api/auth/logout-everywhere"),
+    ("DELETE", "/api/auth/sign-ins/{sign_in_id}"),
+    ("POST", "/api/me/delete"),
+    ("POST", "/api/system/restart"),
+    ("POST", "/api/data/{source}/refresh"),
+    ("POST", "/api/system/update/check"),
+}
+ODD = ("1", "0", "-1", "x", "%2e%2e", "9" * 25)
+
+
+def test_no_route_answers_500_to_odd_values(app, admin_client):
+    """Every API route, as an admin and as a member, with odd path values
+    and an empty or wrong-shaped body: nothing answers 500 or above."""
+    make_user(admin_client, "member", "first password 1", must_change_password=False)
+    member = sign_in(app, "member", "first password 1")
+    seen = sorted(set(_routes(app)) - OPEN - WALK_SKIPS)
+    assert len(seen) > 60
+    bad = []
+    for who, c in (("member", member), ("admin", admin_client)):
+        for method, path in seen:
+            for value in ODD:
+                url = re.sub(r"\{[^}]+\}", value, path)
+                for body in ({}, [], {"x": "y" * 300}):
+                    r = c.request(method, url, json=body)
+                    if r.status_code >= 500:
+                        bad.append(f"{who} {method} {url} {body!r:.20} -> {r.status_code}")
+                if method == "GET":
+                    break
+    assert bad == []
+    assert member.get("/api/me/games").status_code == 200
+    assert admin_client.get("/api/users").status_code == 200
+
+
+def test_changes_sent_from_another_site_are_refused(admin_client):
+    """The other apps on the same server name are "same-site", so the browser
+    sends the sign-in cookie with their requests: a change the browser says
+    came from another site (or a sibling one) is refused before it runs."""
+
+    def share(fetch_site=None, **headers):
+        if fetch_site:
+            headers["Sec-Fetch-Site"] = fetch_site
+        return admin_client.put("/api/me/share-ratings", json={"on": True}, headers=headers)
+
+    for where in ("cross-site", "same-site"):
+        r = share(where)
+        assert r.status_code == 403 and "another site" in r.json()["detail"]
+        assert admin_client.post("/api/auth/logout", headers={"Sec-Fetch-Site": where}).status_code == 403
+    # The Vault's own page, a typed address, and clients that don't say.
+    for where in ("same-origin", "none", None):
+        assert share(where).status_code == 200
+    # Reading is fine from anywhere (another site's page can't see the answer).
+    assert admin_client.get("/api/api-keys", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200
+    # An API key in a header can't come from another site's page.
+    r = admin_client.post("/api/api-keys", json={"name": "script"})
+    assert r.status_code == 201, r.text
+    r = admin_client.put(
+        "/api/me/share-ratings",
+        json={"on": False},
+        headers={"X-Api-Key": r.json()["key"], "Sec-Fetch-Site": "cross-site"},
+    )
+    assert r.status_code == 200, r.text

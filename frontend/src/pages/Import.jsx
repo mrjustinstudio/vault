@@ -3,7 +3,8 @@ import { Link } from 'react-router';
 import { api, apiUpload } from '../api.js';
 import { withBase } from '../base.js';
 import { N, labels, t, tp } from '../i18n.js';
-import { REASONS, leftOverCsv } from '../importcsv.js';
+import { REASONS, leftOverCsv, uploadType } from '../importcsv.js';
+import { useUser } from '../user.js';
 import { FORM_LABEL } from '../ownform.js';
 
 // Bring games over from a CSV file: read
@@ -16,6 +17,7 @@ const PLAYS = labels({
   finished: N('Finished'),
   backlog: N('Backlog'),
   dropped: N('Dropped'),
+  played: N('Played'),
 });
 function gameLabel(g) {
   return [g.title, g.variant && `(${g.variant})`, g.regions && `· ${g.regions.split(',').join(', ')}`].filter(Boolean).join(' ');
@@ -23,7 +25,8 @@ function gameLabel(g) {
 
 function what(row) {
   const form = row.mark === 'own' && row.form && FORM_LABEL[row.form];
-  return [row.mark && MARKS[row.mark], form, row.play && PLAYS[row.play]].filter(Boolean).join(' · ');
+  const rated = row.rating != null && t('Rated {n}', { n: row.rating });
+  return [row.mark && MARKS[row.mark], form, row.play && PLAYS[row.play], rated].filter(Boolean).join(' · ');
 }
 
 function saveLeftOver(rows) {
@@ -54,23 +57,41 @@ export default function Import() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [done, setDone] = useState(null);
+  const [from, setFrom] = useState(null);
 
-  const read = async (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
+  const [romm, setRomm] = useState({ address: '', token: '' });
+  // Only admins: the server visits the address given (api/imports.py).
+  const admin = Boolean(useUser()?.is_admin);
+
+  const start = async (work, where) => {
     setBusy(true);
     setError(null);
     setDone(null);
     setPreview(null);
     setChoices({});
+    setFrom(where);
     try {
-      setPreview(await apiUpload('/me/import/preview', new File([file], file.name, { type: 'text/csv' })));
+      setPreview(await work());
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
+  };
+
+  const read = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    start(() => apiUpload('/me/import/preview', new File([file], file.name, { type: uploadType(file.name) })), 'file');
+  };
+
+  const readRomm = (e) => {
+    e.preventDefault();
+    const body = { address: romm.address.trim(), token: romm.token.trim() };
+    // The token is used for this one reading: the page forgets it at once.
+    setRomm((r) => ({ ...r, token: '' }));
+    start(() => api('/me/import/romm', { method: 'POST', body }), 'romm');
   };
 
   const rows = preview ? preview.rows : [];
@@ -97,6 +118,7 @@ export default function Import() {
       play: row.play,
       started_on: row.started_on,
       finished_on: row.finished_on,
+      rating: row.rating,
     }));
     setBusy(true);
     setError(null);
@@ -114,7 +136,7 @@ export default function Import() {
       <h1 className="text-2xl font-semibold">{t('Bring my games')}</h1>
       <section className="card max-w-2xl space-y-3" aria-labelledby="import-file">
         <h2 id="import-file" className="text-lg font-medium">
-          {t('From a CSV file')}
+          {t('From a file')}
         </h2>
         <p className="text-sm text-muted">
           {t(
@@ -122,23 +144,61 @@ export default function Import() {
           )}
         </p>
         <p className="text-sm text-muted">
-          {t('Columns The Vault reads: platform, name, and if you like variant, mark (own or want), play_status (playing, finished, backlog or dropped), started_on and finished_on. A list with no mark column counts as games you own.')}
+          {t('Columns The Vault reads: platform, name, and if you like variant, mark (own or want), play_status (playing, finished, backlog, dropped or played), started_on, finished_on and rating (0 to 100, or written like 4/5 or 8/10). A list with no mark column counts as games you own.')}
+        </p>
+        <p className="text-sm text-muted">
+          {t('From LaunchBox: choose a file from the Platforms folder inside its Data folder, or a zip of that folder for every system at once. Each game counts as one you own; Completed comes as finished, and its star rating comes as your rating.')}
         </p>
         <div className="flex flex-wrap gap-2">
           <label className="btn inline-flex min-h-[44px] cursor-pointer items-center focus-within:outline-2 focus-within:outline-copper md:min-h-0">
-            {busy && !preview ? t('Reading the file…') : t('Choose a CSV file…')}
-            <input type="file" accept=".csv,text/csv" className="sr-only" disabled={busy} onChange={read} />
+            {busy && from === 'file' && !preview ? t('Reading the file…') : t('Choose a file…')}
+            <input type="file" accept=".csv,text/csv,.xml,text/xml,.zip,application/zip" className="sr-only" disabled={busy} onChange={read} />
           </label>
           <a className="btn-quiet inline-flex min-h-[44px] items-center md:min-h-0" href={withBase('/api/me/import/example.csv')} download>
             {t('Download the example file')}
           </a>
         </div>
-        {error && (
+        {error && from === 'file' && (
           <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
       </section>
+
+      {admin && (
+      <section className="card max-w-2xl space-y-3" aria-labelledby="import-romm">
+        <h2 id="import-romm" className="text-lg font-medium">
+          {t('From RomM')}
+        </h2>
+        <p className="text-sm text-muted">
+          {t('In RomM, make a client token with the roms.read and roms.user.read scopes, then give its address and the token here. Each game comes as one you own, with your status and rating from RomM. The token is used for this one reading and isn’t kept.')}
+        </p>
+        <form className="space-y-3" onSubmit={readRomm}>
+          <div>
+            <label htmlFor="romm-address" className="block text-sm text-muted">
+              {t('RomM’s address')}
+            </label>
+            <input id="romm-address" className="field" type="url" inputMode="url" autoComplete="off" spellCheck="false"
+              placeholder="http://192.168.1.10:8080" value={romm.address} onChange={(e) => setRomm({ ...romm, address: e.target.value })} />
+          </div>
+          <div>
+            <label htmlFor="romm-token" className="block text-sm text-muted">
+              {t('Client token')}
+            </label>
+            <input id="romm-token" className="field" type="password" autoComplete="off" spellCheck="false"
+              value={romm.token} onChange={(e) => setRomm({ ...romm, token: e.target.value })} />
+          </div>
+          <button type="submit" className="btn" disabled={busy || !romm.address.trim() || !romm.token.trim()}>
+            {busy && from === 'romm' ? t('Reading RomM…') : t('Read my RomM')}
+          </button>
+        </form>
+        {error && from === 'romm' && (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        )}
+      </section>
+      )}
 
       {preview && !done && (
         <>

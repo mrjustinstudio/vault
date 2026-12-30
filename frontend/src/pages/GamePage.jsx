@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api.js';
 import { AREAS, PLAY, formatNumber, formatSize } from '../format.js';
@@ -9,6 +9,9 @@ import { FORM_LABEL, formOf, savedForm, storeForm } from '../ownform.js';
 import { pressed } from '../pressed.js';
 import { REQUEST_TAG, requestLines } from '../requests.js';
 import { Cover, IgdbAbout, IgdbFacts } from './GameDetails.jsx';
+import { RatingPicker, RatingShown } from '../controllers.jsx';
+import { styleFor } from '../controllerShapes.js';
+import { useUser } from '../user.js';
 
 // One game: its names around the world, what IGDB says about it, and every
 // version the lists know.
@@ -128,6 +131,7 @@ const DAYS = {
   finished: ['started_on', 'finished_on'],
   dropped: ['started_on', 'finished_on'],
   backlog: [],
+  played: [],
 };
 const DAY_LABEL = { started_on: N('Started'), finished_on: { finished: N('Finished'), dropped: N('Stopped') } };
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -138,7 +142,8 @@ function keepDays(status, days) {
   return out;
 }
 
-function PlayStatus({ console: consoleSlug, game, initial }) {
+function PlayStatus({ console: consoleSlug, game, initial, house }) {
+  const user = useUser();
   const [play, setPlay] = useState(initial);
   const [days, setDays] = useState({ started_on: initial?.started_on || '', finished_on: initial?.finished_on || '' });
   const [busy, setBusy] = useState(false);
@@ -154,6 +159,8 @@ function PlayStatus({ console: consoleSlug, game, initial }) {
       const r = await api(`/consoles/${consoleSlug}/games/${game}/play`, { method: 'PUT', body });
       setPlay(r.play);
       setDays({ started_on: r.play?.started_on || '', finished_on: r.play?.finished_on || '' });
+      // A rated game keeps a status: the server leaves it Played.
+      if (!status && r.play) setNote(t('A rated game counts as played. Clear the rating to take it off.'));
       return true;
     } catch (err) {
       setError(err.message);
@@ -163,7 +170,26 @@ function PlayStatus({ console: consoleSlug, game, initial }) {
     }
   };
 
+  const rate = useCallback(
+    async (rating) => {
+      setBusy(true);
+      setError(null);
+      setNote(null);
+      try {
+        const r = await api(`/consoles/${consoleSlug}/games/${game}/rating`, { method: 'PUT', body: { rating } });
+        setPlay(r.play);
+        setDays({ started_on: r.play?.started_on || '', finished_on: r.play?.finished_on || '' });
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [consoleSlug, game],
+  );
+
   const status = play?.status || null;
+  const style = styleFor(user, consoleSlug);
   const shown = DAYS[status] || [];
   const label = (k) => t(k === 'finished_on' ? DAY_LABEL.finished_on[status] : DAY_LABEL[k]);
   const changed = shown.some((k) => (days[k] || null) !== (play?.[k] || null));
@@ -198,6 +224,17 @@ function PlayStatus({ console: consoleSlug, game, initial }) {
           </button>
         </form>
       )}
+      <div className="space-y-2 border-t border-line pt-3">
+        <h3 className="text-sm font-medium">{t('Your rating')}</h3>
+        <RatingPicker value={play?.rating ?? null} style={style} busy={busy} onChange={rate} />
+        {house && (
+          <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <span>{t('Our house:')}</span>
+            <RatingShown rating={house.rating} style={style} />
+            <span>{tp(house.people, 'from {n} person', 'from {n} people')}</span>
+          </p>
+        )}
+      </div>
       {note && !changed && (
         <p role="status" className="text-sm text-ok">
           {note}
@@ -316,7 +353,7 @@ export default function GamePage() {
         serverMine={g.server_games_mine}
       />
 
-      <PlayStatus key={`play ${g.console.slug}/${g.slug}`} console={g.console.slug} game={g.slug} initial={g.play} />
+      <PlayStatus key={`play ${g.console.slug}/${g.slug}`} console={g.console.slug} game={g.slug} initial={g.play} house={g.house} />
 
       <dl className="card grid gap-x-8 gap-y-3 py-3 text-sm sm:grid-cols-2">
         <div>

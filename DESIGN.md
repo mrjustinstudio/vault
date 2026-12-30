@@ -121,7 +121,9 @@ no license; MobyGames, whose API keys are paid.
   2 GB with a busy picture cache.
 - **The look:** an archive vault. Dark graphite and steel with a copper accent and teal for
   scores, plus a light theme. No yellow and no star ratings. Phones get a bottom bar, 16 px text
-  boxes, 44 px tap targets and no double-tap zoom.
+  boxes, 44 px tap targets and no double-tap zoom. A person's ratings are drawn as controllers: ten
+  plain drawings of our own on a 24 x 24 grid (no logos, none traced from a product), copper when
+  counted, an outline when not, half and half for a half (`frontend/src/controllerShapes.js`).
 - **Consoles:** 66 home consoles, handhelds and add-ons, from the Magnavox Odyssey to today's.
   Home computers, arcade, phone games and PC storefronts are left out for now.
 

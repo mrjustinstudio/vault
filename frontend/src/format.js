@@ -85,6 +85,7 @@ export const PLAY = [
   ['finished', N('Finished')],
   ['backlog', N('Backlog')],
   ['dropped', N('Dropped')],
+  ['played', N('Played')],
 ];
 export const PLAY_LABEL = labels(Object.fromEntries(PLAY));
 export const AREA_SHORT = { na: 'NA', eu: 'EU', jp: 'JP' };
